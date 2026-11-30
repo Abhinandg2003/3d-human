@@ -1,8 +1,19 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
-import { useGLTF, ContactShadows, useAnimations } from "@react-three/drei";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+  type RefObject,
+} from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { useGLTF, useAnimations } from "@react-three/drei";
+import { HorizontalBlurShader, VerticalBlurShader } from "three-stdlib";
 import {
   Bone,
   BufferAttribute,
@@ -18,9 +29,12 @@ import {
   Material,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
   NeutralToneMapping,
   OrthographicCamera,
   PerspectiveCamera,
+  PlaneGeometry,
+  Scene,
   ShaderMaterial,
   SkinnedMesh,
   Sprite,
@@ -33,16 +47,22 @@ import {
   Vector2,
   Vector3,
   WebGLRenderTarget,
+  WebGLRenderer,
 } from "three";
 import {
   dotBakeKey,
   type BakeSurface,
   type DotPlacementParams,
   type OcclusionParams,
-  type PlacedDots,
 } from "./dotBake";
-import { runDotBake, type DotBakeTask } from "./dotBakeRunner";
-import { loadDotBake, saveDotBake } from "./dotBakeCache";
+import { runDotBake, warmUpDotWorker } from "./dotBakeRunner";
+import { hasDotBake, loadDotBake, saveDotBake } from "./dotBakeCache";
+import {
+  loadDotBakeFile,
+  preloadDotBakeFile,
+  saveDotBakeFile,
+} from "./dotBakeFile";
+import { interpolateToDots, type DotCloudArrays } from "./dotClouds";
 
 export type ViewKey =
   | "reset"
@@ -768,9 +788,29 @@ const HIGHLIGHT_FADE_SPEED = 4;
 // after about 3/POSE_BLEND_SPEED seconds.
 const POSE_BLEND_SPEED = 2.2;
 
-// Scene fog color (kept light/neutral so it blends cleanly with the page
-// background behind the transparent canvas).
-const FOG_COLOR = "#E6F5F9";
+// Once an eased value (a fade) is this close to where it is heading, it
+// is set to exactly that and stops changing -- far below anything a
+// screen can show. Without it these values creep toward their target
+// forever, and the picture would have to be redrawn forever with them.
+const SETTLE_EPSILON = 0.000001;
+// Same for the camera, in meters.
+const CAMERA_SETTLE_DISTANCE = 0.0000001;
+
+/**
+ * Moves holder.value a step toward `target` (k = 0..1 of the way), and
+ * finishes exactly on it once close enough. True if the value changed.
+ */
+function easeToward(
+  holder: { value: number },
+  target: number,
+  k: number,
+): boolean {
+  const current = holder.value;
+  let next = current + (target - current) * k;
+  if (Math.abs(target - next) < SETTLE_EPSILON) next = target;
+  holder.value = next;
+  return next !== current;
+}
 
 // Page background behind the canvas.
 const PAGE_BACKGROUND = "#f9f9f9";
@@ -871,16 +911,6 @@ function ButtonGradeRing({ score }: { score: number }) {
   );
 }
 
-interface MeshVertexData {
-  mesh: Mesh;
-  // Bind-pose / local-space positions (NOT world space, and NOT affected
-  // by skinning). Using this space means the gradient only needs to be
-  // computed once, and stays correct no matter what pose is playing.
-  positions: Float32Array;
-  // The original Blender material-slot name this submesh was assigned.
-  regionName: string;
-}
-
 /**
  * The Blender material-slot name a mesh was exported with. Read from the
  * GLB's original material the first time, then remembered in userData --
@@ -896,164 +926,6 @@ function getRegionName(mesh: Mesh): string {
     mesh.userData.regionName = first?.name ?? "";
   }
   return mesh.userData.regionName as string;
-}
-
-function collectMeshVertexData(scene: Group): MeshVertexData[] {
-  const meshes: Mesh[] = [];
-  scene.traverse((obj) => {
-    const mesh = obj as Mesh;
-    if (!mesh.isMesh || mesh.userData.isDotCloud) return;
-    if (mesh.geometry?.attributes?.position) meshes.push(mesh);
-  });
-  // Positions go into the body's geometry space (see meshToReferenceMatrix)
-  // so a cap parented to the head sits next to the head's vertices, not
-  // at its own local origin.
-  scene.updateWorldMatrix(true, true);
-  const reference =
-    meshes.find((mesh) => (mesh as SkinnedMesh).isSkinnedMesh) ?? meshes[0];
-  const toReference = new Matrix4();
-  const v = new Vector3();
-  return meshes.map((mesh) => {
-    const posAttr = mesh.geometry.attributes.position;
-    const positions = new Float32Array(posAttr.count * 3);
-    meshToReferenceMatrix(mesh, reference, toReference);
-    for (let i = 0; i < posAttr.count; i++) {
-      v.fromBufferAttribute(posAttr, i)
-        .applyMatrix4(toReference)
-        .toArray(positions, i * 3);
-    }
-    return { mesh, positions, regionName: getRegionName(mesh) };
-  });
-}
-
-/**
- * Uniform spatial hash over a point cloud, sized so cell width == the
- * query radius -- meaning any point within `radius` of a query position
- * is guaranteed to be in one of the 3x3x3 neighboring cells. Lets
- * buildVertexHighlightFields below find "nearest seed point, if any
- * within radius" in roughly constant time per query.
- */
-class PointGrid {
-  private cellSize: number;
-  private cells = new Map<string, number[]>();
-
-  constructor(
-    private points: Float32Array,
-    radius: number,
-  ) {
-    this.cellSize = radius;
-    const count = points.length / 3;
-    for (let i = 0; i < count; i++) {
-      const key = this.keyFor(
-        points[i * 3],
-        points[i * 3 + 1],
-        points[i * 3 + 2],
-      );
-      let bucket = this.cells.get(key);
-      if (!bucket) {
-        bucket = [];
-        this.cells.set(key, bucket);
-      }
-      bucket.push(i);
-    }
-  }
-
-  private keyFor(x: number, y: number, z: number) {
-    const cx = Math.floor(x / this.cellSize);
-    const cy = Math.floor(y / this.cellSize);
-    const cz = Math.floor(z / this.cellSize);
-    return `${cx},${cy},${cz}`;
-  }
-
-  /** Squared distance to the nearest point within `radius`, or Infinity. */
-  nearestDistSq(x: number, y: number, z: number, radius: number): number {
-    const cx = Math.floor(x / this.cellSize);
-    const cy = Math.floor(y / this.cellSize);
-    const cz = Math.floor(z / this.cellSize);
-    const radiusSq = radius * radius;
-    let best = Infinity;
-
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          const bucket = this.cells.get(`${cx + dx},${cy + dy},${cz + dz}`);
-          if (!bucket) continue;
-          for (const i of bucket) {
-            const px = this.points[i * 3];
-            const py = this.points[i * 3 + 1];
-            const pz = this.points[i * 3 + 2];
-            const ddx = px - x,
-              ddy = py - y,
-              ddz = pz - z;
-            const distSq = ddx * ddx + ddy * ddy + ddz * ddz;
-            if (distSq < best) best = distSq;
-          }
-        }
-      }
-    }
-
-    return best <= radiusSq ? best : Infinity;
-  }
-}
-
-/**
- * For each named region (e.g. "head"), and for every vertex on the WHOLE
- * model (every submesh, not just the one wearing that material slot),
- * computes a 0..1 weight: 1 right at the region, smoothly easing down to
- * 0 at `radius` units away, 0 beyond that. Because the weight is computed
- * per-vertex from real geometric distance rather than per-submesh, the
- * effect bleeds smoothly across a seam between two material slots.
- *
- * Returns a Map from mesh.uuid to { [regionName]: Float32Array }, one
- * weight per vertex of that mesh, aligned to that mesh's own vertex order
- * so it can be dropped straight into a BufferAttribute.
- *
- * `getRadius(region)` is called once per region so different regions can
- * use different blend radii.
- */
-function buildVertexHighlightFields(
-  scene: Group,
-  regionNames: string[],
-  getRadius: (region: string) => number,
-): Map<string, Record<string, Float32Array>> {
-  const meshData = collectMeshVertexData(scene);
-  const result = new Map<string, Record<string, Float32Array>>();
-
-  for (const region of regionNames) {
-    const radius = getRadius(region);
-    const seedChunks = meshData
-      .filter((m) => m.regionName === region)
-      .map((m) => m.positions);
-    const seedCount = seedChunks.reduce((n, c) => n + c.length / 3, 0);
-    if (seedCount === 0) continue;
-
-    const seedPositions = new Float32Array(seedCount * 3);
-    let offset = 0;
-    for (const chunk of seedChunks) {
-      seedPositions.set(chunk, offset);
-      offset += chunk.length;
-    }
-    const grid = new PointGrid(seedPositions, radius);
-
-    for (const { mesh, positions } of meshData) {
-      const vertCount = positions.length / 3;
-      const weights = new Float32Array(vertCount);
-      for (let i = 0; i < vertCount; i++) {
-        const x = positions[i * 3];
-        const y = positions[i * 3 + 1];
-        const z = positions[i * 3 + 2];
-        const distSq = grid.nearestDistSq(x, y, z, radius);
-        if (distSq === Infinity) continue; // stays 0
-        const t = Math.min(1, Math.sqrt(distSq) / radius);
-        weights[i] = 1 - t * t * (3 - 2 * t); // smoothstep falloff
-      }
-      const entry = result.get(mesh.uuid) ?? {};
-      entry[region] = weights;
-      result.set(mesh.uuid, entry);
-    }
-  }
-
-  return result;
 }
 
 // ---------------------------------------------------------------------
@@ -1327,25 +1199,9 @@ const OCCLUSION_PARAMS: OcclusionParams = {
   rayBias: AO_RAY_BIAS,
 };
 
-/** The dots pinned to one body mesh, all in that mesh's own geometry space. */
-interface DotCloudData {
+/** The dots pinned to one body mesh (see DotCloudArrays), and that mesh. */
+interface DotCloudData extends DotCloudArrays {
   source: Mesh;
-  count: number;
-  // Rest-pose position (3 per dot) and normal (3 per dot) on the skin.
-  anchors: Float32Array;
-  normals: Float32Array;
-  // Up to 4 bones per dot (4 per dot), blended from the 3 vertices of the
-  // triangle the dot sits on -- so it moves exactly with the skin there.
-  skinIndex: Float32Array | null;
-  skinWeight: Float32Array | null;
-  // The 3 source vertices of each dot's triangle (3 per dot) and the
-  // dot's barycentric weights on it (3 per dot), to carry any per-vertex
-  // value (highlight fields, crevice darkening) over to the dots.
-  corners: Uint32Array;
-  bary: Float32Array;
-  // How spread out each dot's neighbours are, in spacings (1 = regular,
-  // up to DOT_SPREAD_MAX) -- the dot's size is scaled by it.
-  spread: Float32Array;
   // Multiplies DOT_SPACING (reference-space units) into this mesh's own
   // geometry units.
   referenceToMeshScale: number;
@@ -1362,159 +1218,176 @@ function toBakeSurface(surface: MergedSurface): BakeSurface {
   };
 }
 
-/** Splits the bake's placed dots back out per body mesh. */
-function placedDotsToClouds(
-  placed: PlacedDots,
-  surface: MergedSurface,
-): DotCloudData[] {
-  const counts = surface.meshes.map(() => 0);
-  for (let i = 0; i < placed.meshIndex.length; i++)
-    counts[placed.meshIndex[i]]++;
-  const corners = counts.map((count) => new Uint32Array(count * 3));
-  const barys = counts.map((count) => new Float32Array(count * 3));
-  const spreads = counts.map((count) => new Float32Array(count));
-  const filled = counts.map(() => 0);
-  for (let i = 0; i < placed.meshIndex.length; i++) {
-    const meshIndex = placed.meshIndex[i];
-    const d = filled[meshIndex]++;
-    for (let k = 0; k < 3; k++) {
-      corners[meshIndex][d * 3 + k] = placed.corners[i * 3 + k];
-      barys[meshIndex][d * 3 + k] = placed.bary[i * 3 + k];
+/** One attribute of a mesh as plain numbers, exactly as stored (or null). */
+function copyAttribute(
+  attribute:
+    | { count: number; getComponent: (index: number, k: number) => number }
+    | undefined,
+  itemSize: number,
+): Float64Array | null {
+  if (!attribute) return null;
+  const values = new Float64Array(attribute.count * itemSize);
+  for (let i = 0; i < attribute.count; i++) {
+    for (let k = 0; k < itemSize; k++) {
+      values[i * itemSize + k] = attribute.getComponent(i, k);
     }
-    spreads[meshIndex][d] = placed.spread[i];
   }
-  return surface.meshes.map((mesh, meshIndex) =>
-    buildDotCloudData(
-      mesh,
-      corners[meshIndex],
-      barys[meshIndex],
-      spreads[meshIndex],
-      surface.referenceToMeshScale[meshIndex],
+  return values;
+}
+
+// ---------------------------------------------------------------------
+// Everything one model's dots need, worked out ONCE per loaded model and
+// kept for as long as the model stays loaded: switching to the other
+// model and back, or a model prepared ahead of time (see ModelPrewarm),
+// reuses it instantly.
+//
+// Where the dot placement and crevice darkening come from, first that has
+// them for exactly this model and these knobs:
+//   1. the browser's own saved copy (see dotBakeCache.ts);
+//   2. the file shipped with the site (see dotBakeFile.ts);
+//   3. computed now, in background workers (see dotBake.ts).
+// The drawable arrays and highlight fields are then built in a worker too
+// (see dotClouds.ts), so the page never stalls.
+// ---------------------------------------------------------------------
+interface PreparedDots {
+  // One entry per body mesh (some may have no dots).
+  clouds: Promise<DotCloudData[]>;
+  // Per-vertex openness of each body mesh. Can land after `clouds`.
+  occlusion: Promise<Map<Mesh, Float32Array>>;
+}
+const preparedDots = new WeakMap<Group, PreparedDots>();
+
+function prepareDots(scene: Group, model: ModelConfig): PreparedDots {
+  const existing = preparedDots.get(scene);
+  if (existing) return existing;
+
+  const meshes = collectBodyMeshes(scene);
+  if (meshes.length === 0) {
+    return { clouds: Promise.resolve([]), occlusion: Promise.resolve(new Map()) };
+  }
+  const surface = buildMergedSurface(meshes);
+  const bakeSurface = toBakeSurface(surface);
+  const key = dotBakeKey(bakeSurface, DOT_PLACEMENT_PARAMS, OCCLUSION_PARAMS);
+  const isDev = process.env.NODE_ENV === "development";
+  // Shows up in the browser's Performance panel (and
+  // performance.getEntriesByType("mark")): how long each step took.
+  const mark = (step: string) => performance.mark(`dots ${step} ${model.path}`);
+  mark("start");
+
+  const bake = (async () => {
+    const saved = await loadDotBake(model.path, key);
+    if (saved) {
+      // Development: keep the shipped file in step with the knobs.
+      if (isDev) {
+        void loadDotBakeFile(model.path, key).then((file) => {
+          if (!file) void saveDotBakeFile(model.path, saved);
+        });
+      }
+      return {
+        dots: Promise.resolve(saved.dots),
+        occlusion: Promise.resolve(saved.occlusion),
+      };
+    }
+
+    const shipped = await loadDotBakeFile(model.path, key);
+    if (shipped) {
+      void saveDotBake(model.path, { key, ...shipped });
+      return {
+        dots: Promise.resolve(shipped.dots),
+        occlusion: Promise.resolve(shipped.occlusion),
+      };
+    }
+
+    // Neither -- compute both, in parallel. The dots show as soon as
+    // they're ready; the darkening is applied once it is in.
+    const dotsTask = runDotBake({
+      job: "dots",
+      surface: bakeSurface,
+      params: DOT_PLACEMENT_PARAMS,
+    });
+    const occlusionTask = runDotBake({
+      job: "occlusion",
+      surface: bakeSurface,
+      params: OCCLUSION_PARAMS,
+    });
+    void Promise.all([dotsTask.result, occlusionTask.result]).then(
+      ([dots, occlusion]) => {
+        const computed = { key, dots, occlusion };
+        void saveDotBake(model.path, computed);
+        if (isDev) void saveDotBakeFile(model.path, computed);
+      },
+      () => {
+        /* reported where the results are used */
+      },
+    );
+    return { dots: dotsTask.result, occlusion: occlusionTask.result };
+  })();
+
+  const regions = Array.from(
+    new Set(
+      Object.values(model.highlightRegionNames).filter(
+        (name): name is string => !!name,
+      ),
     ),
-  );
-}
+  ).map((name) => ({
+    name,
+    radius: model.highlightBlendRadiusOverrides[name] ?? HIGHLIGHT_BLEND_RADIUS,
+  }));
 
-/** Splits the bake's per-vertex openness back out per body mesh (by uuid). */
-function splitOcclusion(
-  values: Float32Array,
-  surface: MergedSurface,
-): Map<string, Float32Array> {
-  const result = new Map<string, Float32Array>();
-  surface.meshes.forEach((mesh, meshIndex) => {
-    const start = surface.vertOffsets[meshIndex];
-    const count = mesh.geometry.attributes.position.count;
-    result.set(mesh.uuid, values.slice(start, start + count));
-  });
-  return result;
-}
+  const clouds = bake
+    .then((source) => source.dots)
+    .then((placed) => {
+      mark("placed");
+      return runDotBake({
+          job: "clouds",
+          meshes: meshes.map((mesh) => {
+            const { geometry } = mesh;
+            return {
+              positions: copyAttribute(geometry.attributes.position, 3)!,
+              normals: copyAttribute(geometry.attributes.normal, 3)!,
+              skinIndex: copyAttribute(geometry.getAttribute("skinIndex"), 4),
+              skinWeight: copyAttribute(geometry.getAttribute("skinWeight"), 4),
+              regionName: getRegionName(mesh),
+            };
+          }),
+          referencePositions: surface.positions,
+          vertOffsets: surface.vertOffsets,
+          placed,
+          regions,
+        }).result;
+    })
+    .then((arrays) => {
+      mark("ready");
+      return arrays.map((cloud, meshIndex) => ({
+        ...cloud,
+        source: meshes[meshIndex],
+        referenceToMeshScale: surface.referenceToMeshScale[meshIndex],
+      }));
+    });
 
-function buildDotCloudData(
-  source: Mesh,
-  corners: Uint32Array,
-  bary: Float32Array,
-  spread: Float32Array,
-  referenceToMeshScale: number,
-): DotCloudData {
-  const count = bary.length / 3;
-  const { position, normal } = source.geometry.attributes;
-  const sourceSkinIndex = source.geometry.getAttribute("skinIndex");
-  const sourceSkinWeight = source.geometry.getAttribute("skinWeight");
-  const skinned = !!sourceSkinIndex && !!sourceSkinWeight;
+  const occlusion = bake
+    .then((source) => source.occlusion)
+    .then((values) => {
+      // Split the merged per-vertex values back out per body mesh.
+      const perMesh = new Map<Mesh, Float32Array>();
+      meshes.forEach((mesh, meshIndex) => {
+        const start = surface.vertOffsets[meshIndex];
+        const count = mesh.geometry.attributes.position.count;
+        perMesh.set(mesh, values.slice(start, start + count));
+      });
+      return perMesh;
+    });
 
-  const anchors = new Float32Array(count * 3);
-  const normals = new Float32Array(count * 3);
-  const skinIndex = skinned ? new Float32Array(count * 4) : null;
-  const skinWeight = skinned ? new Float32Array(count * 4) : null;
-  const n = new Vector3();
-  // Up to 3 vertices x 4 bones each.
-  const bones = new Float32Array(12);
-  const weights = new Float32Array(12);
-
-  for (let d = 0; d < count; d++) {
-    let px = 0,
-      py = 0,
-      pz = 0;
-    n.set(0, 0, 0);
-    let influences = 0;
-    for (let k = 0; k < 3; k++) {
-      const vertex = corners[d * 3 + k];
-      const b = bary[d * 3 + k];
-      px += position.getX(vertex) * b;
-      py += position.getY(vertex) * b;
-      pz += position.getZ(vertex) * b;
-      n.x += normal.getX(vertex) * b;
-      n.y += normal.getY(vertex) * b;
-      n.z += normal.getZ(vertex) * b;
-
-      if (!skinned) continue;
-      for (let j = 0; j < 4; j++) {
-        const weight = sourceSkinWeight.getComponent(vertex, j) * b;
-        if (weight <= 0) continue;
-        const bone = sourceSkinIndex.getComponent(vertex, j);
-        let slot = 0;
-        while (slot < influences && bones[slot] !== bone) slot++;
-        if (slot === influences) {
-          bones[slot] = bone;
-          weights[slot] = 0;
-          influences++;
-        }
-        weights[slot] += weight;
-      }
-    }
-    anchors[d * 3] = px;
-    anchors[d * 3 + 1] = py;
-    anchors[d * 3 + 2] = pz;
-    n.normalize();
-    n.toArray(normals, d * 3);
-
-    if (skinIndex && skinWeight) {
-      // Keep the 4 strongest bones, renormalized to sum to 1.
-      let total = 0;
-      for (let j = 0; j < 4; j++) {
-        let best = -1;
-        for (let s = 0; s < influences; s++) {
-          if (weights[s] > 0 && (best < 0 || weights[s] > weights[best]))
-            best = s;
-        }
-        if (best < 0) break;
-        skinIndex[d * 4 + j] = bones[best];
-        skinWeight[d * 4 + j] = weights[best];
-        total += weights[best];
-        weights[best] = 0;
-      }
-      if (total > 0) {
-        for (let j = 0; j < 4; j++) skinWeight[d * 4 + j] /= total;
-      }
-    }
-  }
-
-  return {
-    source,
-    count,
-    anchors,
-    normals,
-    skinIndex,
-    skinWeight,
-    corners,
-    bary,
-    spread,
-    referenceToMeshScale,
+  const prepared: PreparedDots = { clouds, occlusion };
+  preparedDots.set(scene, prepared);
+  // A failure is reported by whoever uses the result; forget it here so
+  // the next mount tries again.
+  const forget = () => {
+    if (preparedDots.get(scene) === prepared) preparedDots.delete(scene);
   };
-}
-
-/** Carries one per-vertex value over to every dot (barycentric blend). */
-function interpolateToDots(
-  values: Float32Array,
-  data: DotCloudData,
-): Float32Array {
-  const result = new Float32Array(data.count);
-  for (let d = 0; d < data.count; d++) {
-    result[d] =
-      values[data.corners[d * 3]] * data.bary[d * 3] +
-      values[data.corners[d * 3 + 1]] * data.bary[d * 3 + 1] +
-      values[data.corners[d * 3 + 2]] * data.bary[d * 3 + 2];
-  }
-  return result;
+  clouds.catch(forget);
+  occlusion.catch(forget);
+  return prepared;
 }
 
 // Uniforms shared by every dot cloud's material, so changing a value once
@@ -2047,6 +1920,183 @@ function computeRegionCenter(
   return true;
 }
 
+// ---------------------------------------------------------------------
+// The soft shadow on the floor under the feet: the whole scene seen from
+// below, blurred, drawn on a plane at floor level. Same look as drei's
+// <ContactShadows>, which this replaces -- that one re-rendered the scene
+// every single frame, while this only does when asked: PosableModel calls
+// render() when the body's pose has actually changed.
+// ---------------------------------------------------------------------
+const GROUND_SHADOW_RESOLUTION = 512;
+
+interface GroundShadowHandle {
+  render: (gl: WebGLRenderer, scene: Scene) => void;
+}
+
+function GroundShadow({
+  ref,
+  position,
+  opacity,
+  scale,
+  blur,
+  far,
+}: {
+  ref: Ref<GroundShadowHandle>;
+  position: Vector3Tuple;
+  // How dark the shadow is, 0..1.
+  opacity: number;
+  // Side of the square floor area it covers, in meters.
+  scale: number;
+  // How soft it is.
+  blur: number;
+  // How high above the floor things still cast it, in meters.
+  far: number;
+}) {
+  const groupRef = useRef<Group>(null);
+  const shadowCamera = useRef<OrthographicCamera>(null);
+  const [parts] = useState(() => {
+    const renderTarget = new WebGLRenderTarget(
+      GROUND_SHADOW_RESOLUTION,
+      GROUND_SHADOW_RESOLUTION,
+    );
+    const renderTargetBlur = new WebGLRenderTarget(
+      GROUND_SHADOW_RESOLUTION,
+      GROUND_SHADOW_RESOLUTION,
+    );
+    renderTargetBlur.texture.generateMipmaps =
+      renderTarget.texture.generateMipmaps = false;
+    const planeGeometry = new PlaneGeometry(scale, scale).rotateX(Math.PI / 2);
+    const blurPlane = new Mesh(planeGeometry);
+    const depthMaterial = new MeshDepthMaterial();
+    depthMaterial.depthTest = depthMaterial.depthWrite = false;
+    depthMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms = {
+        ...shader.uniforms,
+        ucolor: { value: new Color("#000000") },
+      };
+      shader.fragmentShader = shader.fragmentShader.replace(
+        `void main() {`,
+        `uniform vec3 ucolor;
+           void main() {
+          `,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "vec4( vec3( 1.0 - fragCoordZ ), opacity );",
+        // Colorize the shadow, multiply by the falloff so that the center
+        // can remain darker.
+        "vec4( ucolor * fragCoordZ * 2.0, ( 1.0 - fragCoordZ ) * 1.0 );",
+      );
+    };
+    const horizontalBlurMaterial = new ShaderMaterial(HorizontalBlurShader);
+    const verticalBlurMaterial = new ShaderMaterial(VerticalBlurShader);
+    verticalBlurMaterial.depthTest = horizontalBlurMaterial.depthTest = false;
+    return {
+      renderTarget,
+      renderTargetBlur,
+      planeGeometry,
+      blurPlane,
+      depthMaterial,
+      horizontalBlurMaterial,
+      verticalBlurMaterial,
+    };
+  });
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      render: (gl, scene) => {
+        const group = groupRef.current;
+        const camera = shadowCamera.current;
+        if (!group || !camera) return;
+        const {
+          renderTarget,
+          renderTargetBlur,
+          blurPlane,
+          depthMaterial,
+          horizontalBlurMaterial,
+          verticalBlurMaterial,
+        } = parts;
+        const blurShadows = (amount: number) => {
+          blurPlane.visible = true;
+          blurPlane.material = horizontalBlurMaterial;
+          horizontalBlurMaterial.uniforms.tDiffuse.value = renderTarget.texture;
+          horizontalBlurMaterial.uniforms.h.value = (amount * 1) / 256;
+          gl.setRenderTarget(renderTargetBlur);
+          gl.render(blurPlane, camera);
+          blurPlane.material = verticalBlurMaterial;
+          verticalBlurMaterial.uniforms.tDiffuse.value =
+            renderTargetBlur.texture;
+          verticalBlurMaterial.uniforms.v.value = (amount * 1) / 256;
+          gl.setRenderTarget(renderTarget);
+          gl.render(blurPlane, camera);
+          blurPlane.visible = false;
+        };
+
+        const initialBackground = scene.background;
+        const initialOverrideMaterial = scene.overrideMaterial;
+        group.visible = false;
+        scene.background = null;
+        scene.overrideMaterial = depthMaterial;
+        gl.setRenderTarget(renderTarget);
+        gl.render(scene, camera);
+        blurShadows(blur);
+        blurShadows(blur * 0.4);
+        gl.setRenderTarget(null);
+        group.visible = true;
+        scene.overrideMaterial = initialOverrideMaterial;
+        scene.background = initialBackground;
+      },
+    }),
+    [parts, blur],
+  );
+
+  useEffect(
+    () => () => {
+      parts.renderTarget.dispose();
+      parts.renderTargetBlur.dispose();
+      parts.planeGeometry.dispose();
+      parts.depthMaterial.dispose();
+      parts.horizontalBlurMaterial.dispose();
+      parts.verticalBlurMaterial.dispose();
+    },
+    [parts],
+  );
+
+  return (
+    <group ref={groupRef} rotation-x={Math.PI / 2} position={position}>
+      <mesh
+        geometry={parts.planeGeometry}
+        scale={[1, -1, 1]}
+        rotation={[-Math.PI / 2, 0, 0]}
+      >
+        <meshBasicMaterial
+          transparent
+          map={parts.renderTarget.texture}
+          opacity={opacity}
+          depthWrite={false}
+        />
+      </mesh>
+      <orthographicCamera
+        ref={shadowCamera}
+        args={[-scale / 2, scale / 2, scale / 2, -scale / 2, 0, far]}
+      />
+    </group>
+  );
+}
+
+/**
+ * Gets a model ready before it is shown: downloads it and prepares its
+ * dots in the background (see prepareDots), so switching to it later is
+ * instant. Draws nothing.
+ */
+function ModelPrewarm({ model }: { model: ModelConfig }) {
+  const { scene } = useGLTF(model.path);
+  useEffect(() => {
+    prepareDots(scene, model);
+  }, [scene, model]);
+  return null;
+}
+
 /**
  * Rigged, posable model driven by view/button state. Looks up an
  * AnimationAction by name (via the model's poseActionNames, see MODELS) for
@@ -2074,12 +2124,18 @@ function PosableModel({
   model,
   view,
   hideOrgans,
+  groundShadow,
+  onDotsPlaced,
 }: {
   model: ModelConfig;
   view: ViewKey;
   // "Hide organs": no organ images; the selected region's dots change
   // color instead of fading out.
   hideOrgans: boolean;
+  // The floor shadow, re-rendered from here whenever the pose changes.
+  groundShadow: RefObject<GroundShadowHandle | null>;
+  // Called once this model's dots are on screen.
+  onDotsPlaced?: () => void;
 }) {
   // Three.js's AnimationAction API (`.play()`, `.setEffectiveWeight()`,
   // etc.) is inherently mutation-based -- that's just how it works, not a
@@ -2096,7 +2152,6 @@ function PosableModel({
     path: modelPath,
     poseActionNames,
     highlightRegionNames,
-    highlightBlendRadiusOverrides,
     organImages,
   } = model;
   const { scene, animations } = useGLTF(modelPath);
@@ -2107,10 +2162,10 @@ function PosableModel({
   // pose are we in," nothing else needs to track transition state.
   const activeActionName = useRef<string | null>(null);
 
-  // Per-vertex 0..1 weight fields for every highlightable region, keyed
-  // by mesh.uuid then region name -- see buildVertexHighlightFields.
-  // Computed once when the scene loads (not per view change), since the
-  // fields only depend on the model's own geometry.
+  // Per-dot 0..1 weight fields for every highlightable region, keyed by
+  // the dot cloud's uuid then region name -- see dotClouds.ts. Computed
+  // once per model (not per view change), since the fields only depend on
+  // the model's own geometry.
   const highlightFieldsRef = useRef<Map<string, Record<string, Float32Array>>>(
     new Map(),
   );
@@ -2135,6 +2190,29 @@ function PosableModel({
   // Region of the current view, so dot clouds created mid-way start out
   // with the right fade, and so the matching image is the one shown.
   const activeRegionRef = useRef<string | null>(null);
+  // The picture on screen is only redrawn when something in it changed
+  // (see the render pass at the bottom). Anything that changes what is
+  // drawn outside of that pass's own checks sets this.
+  const renderNeeded = useRef(true);
+  const onDotsPlacedRef = useRef(onDotsPlaced);
+  useEffect(() => {
+    onDotsPlacedRef.current = onDotsPlaced;
+  });
+  // Coming back to the tab, or the browser handing back a lost graphics
+  // context: draw again.
+  const gl = useThree((state) => state.gl);
+  useEffect(() => {
+    const redraw = () => {
+      renderNeeded.current = true;
+    };
+    const canvas = gl.domElement;
+    document.addEventListener("visibilitychange", redraw);
+    canvas.addEventListener("webglcontextrestored", redraw);
+    return () => {
+      document.removeEventListener("visibilitychange", redraw);
+      canvas.removeEventListener("webglcontextrestored", redraw);
+    };
+  }, [gl]);
 
   // The body's depth, rendered every frame before the dots (see the
   // render pass at the bottom), which each dot checks to know whether the
@@ -2200,28 +2278,9 @@ function PosableModel({
   // Blender slot name (e.g. "femaleheart") in its name. The dots are
   // added separately, once placed (next effect).
   //
-  // This same effect also computes the smooth per-vertex highlight fields
-  // (buildVertexHighlightFields), which the dots pick up when they're
-  // placed -- both are one-time, geometry-driven setup.
-  //
   // A layout effect, not a plain one: it runs before the canvas draws its
   // next frame, so the GLB is never drawn with its own materials.
   useLayoutEffect(() => {
-    const regionNames = Array.from(
-      new Set(
-        Object.values(highlightRegionNames).filter(
-          (name): name is string => !!name,
-        ),
-      ),
-    );
-    const fields = buildVertexHighlightFields(
-      scene,
-      regionNames,
-      (regionName) =>
-        highlightBlendRadiusOverrides[regionName] ?? HIGHLIGHT_BLEND_RADIUS,
-    );
-    highlightFieldsRef.current = fields;
-
     for (const mesh of collectBodyMeshes(scene)) {
       const { geometry } = mesh;
       const regionName = getRegionName(mesh);
@@ -2245,24 +2304,24 @@ function PosableModel({
       mesh.castShadow = false;
       mesh.receiveShadow = false;
     }
-  }, [scene, highlightRegionNames, highlightBlendRadiusOverrides]);
+  }, [scene]);
 
-  // Places the dots on the skin, adds them to the scene and fades them in,
-  // then applies the crevice darkening and fades that in too. Both are
-  // computed in background workers, in parallel (see dotBake.ts), so the
-  // page never stalls -- and saved in the browser, so a return visit with
-  // the same model and settings reuses them instantly (see
-  // dotBakeCache.ts). Cancelled cleanly, with the dots removed again, if
-  // the model unmounts (or React's dev StrictMode double-runs this effect).
+  // Adds the dots to the scene and fades them in, then applies the
+  // crevice darkening and fades that in too. Where they come from --
+  // saved, shipped or computed, always off the main thread -- is
+  // prepareDots' business. Cleaned up, with the dots removed again, if the
+  // model unmounts (or React's dev StrictMode double-runs this effect);
+  // the prepared data itself is kept for the next mount.
   useEffect(() => {
     const clouds: { dots: Mesh; data: DotCloudData }[] = [];
-    const tasks: DotBakeTask<unknown>[] = [];
     let cancelled = false;
+    const fields = highlightFieldsRef.current;
 
     revealTarget.current = 0;
     dotUniforms.uReveal.value = 0;
     aoTargetStrength.current = 0;
     dotUniforms.uAOStrength.value = 0;
+    renderNeeded.current = true;
 
     const addDotClouds = (placed: DotCloudData[]) => {
       const activeRegion = activeRegionRef.current;
@@ -2270,16 +2329,10 @@ function PosableModel({
         if (data.count === 0) continue;
         const dots = createDotCloud(data, dotUniforms);
 
-        // Carry the per-vertex highlight fields over to the dots, and
-        // start them on the current view's region.
-        const sourceFields =
-          highlightFieldsRef.current.get(data.source.uuid) ?? {};
-        const dotFields: Record<string, Float32Array> = {};
-        for (const [region, values] of Object.entries(sourceFields)) {
-          dotFields[region] = interpolateToDots(values, data);
-        }
-        highlightFieldsRef.current.set(dots.uuid, dotFields);
-        const current = activeRegion ? dotFields[activeRegion] : undefined;
+        // The dots' highlight fields, starting on the current view's
+        // region.
+        fields.set(dots.uuid, data.fields);
+        const current = activeRegion ? data.fields[activeRegion] : undefined;
         if (current) {
           for (const name of ["aHighlightFrom", "aHighlightTo"]) {
             const attr = dots.geometry.getAttribute(name) as BufferAttribute;
@@ -2291,11 +2344,13 @@ function PosableModel({
       }
       dotCloudsRef.current = clouds.map((cloud) => cloud.dots);
       revealTarget.current = 1;
+      renderNeeded.current = true;
+      onDotsPlacedRef.current?.();
     };
 
-    const applyOcclusion = (openness: Map<string, Float32Array>) => {
+    const applyOcclusion = (openness: Map<Mesh, Float32Array>) => {
       for (const { dots, data } of clouds) {
-        const values = openness.get(data.source.uuid);
+        const values = openness.get(data.source);
         if (!values) continue;
         const attr = dots.geometry.getAttribute(
           "aOcclusion",
@@ -2304,66 +2359,34 @@ function PosableModel({
         attr.needsUpdate = true;
       }
       aoTargetStrength.current = AO_STRENGTH;
+      renderNeeded.current = true;
     };
 
-    const build = async () => {
-      const meshes = collectBodyMeshes(scene);
-      if (meshes.length === 0) return;
-      const surface = buildMergedSurface(meshes);
-      const bakeSurface = toBakeSurface(surface);
-      const key = dotBakeKey(
-        bakeSurface,
-        DOT_PLACEMENT_PARAMS,
-        OCCLUSION_PARAMS,
-      );
-
-      // Saved from an earlier visit, same model and settings?
-      const saved = await loadDotBake(modelPath, key);
-      if (cancelled) return;
-      if (saved) {
-        addDotClouds(placedDotsToClouds(saved.dots, surface));
-        applyOcclusion(splitOcclusion(saved.occlusion, surface));
-        return;
-      }
-
-      // No -- compute both, in parallel. The dots show as soon as they're
-      // ready; the darkening is applied once both are in.
-      const dotsTask = runDotBake({
-        job: "dots",
-        surface: bakeSurface,
-        params: DOT_PLACEMENT_PARAMS,
+    const prepared = prepareDots(scene, model);
+    prepared.clouds
+      .then((placed) => {
+        if (cancelled) return null;
+        addDotClouds(placed);
+        return prepared.occlusion;
+      })
+      .then((openness) => {
+        if (openness && !cancelled) applyOcclusion(openness);
+      })
+      .catch((error) => {
+        console.error("PosableModel: placing the dots failed", error);
       });
-      const occlusionTask = runDotBake({
-        job: "occlusion",
-        surface: bakeSurface,
-        params: OCCLUSION_PARAMS,
-      });
-      tasks.push(dotsTask, occlusionTask);
-      const placed = await dotsTask.result;
-      if (cancelled) return;
-      addDotClouds(placedDotsToClouds(placed, surface));
-      const occlusion = await occlusionTask.result;
-      if (cancelled) return;
-      applyOcclusion(splitOcclusion(occlusion, surface));
-      void saveDotBake(modelPath, { key, dots: placed, occlusion });
-    };
-    build().catch((error) => {
-      // eslint-disable-next-line no-console
-      console.error("PosableModel: placing the dots failed", error);
-    });
 
     return () => {
       cancelled = true;
-      for (const task of tasks) task.cancel();
       for (const { dots } of clouds) {
         dots.removeFromParent();
         dots.geometry.dispose();
         (dots.material as Material).dispose();
-        highlightFieldsRef.current.delete(dots.uuid);
+        fields.delete(dots.uuid);
       }
       dotCloudsRef.current = [];
     };
-  }, [scene, dotUniforms, modelPath]);
+  }, [scene, dotUniforms, model]);
 
   // Loads each organ's image and creates its floating sprite. A missing
   // image is silently skipped, so that region just stays blank. The
@@ -2546,7 +2569,6 @@ function PosableModel({
   useEffect(() => {
     const targetName = poseActionNames[view];
     if (targetName && !actions[targetName]) {
-      // eslint-disable-next-line no-console
       console.warn(
         `PosableModel: no action named "${targetName}" found in ${modelPath}. ` +
           `Available actions: ${names.length ? names.join(", ") : "(none)"}`,
@@ -2615,7 +2637,6 @@ function PosableModel({
 
       if (dotRegion && !target && !warnedMissingRegion) {
         warnedMissingRegion = true;
-        // eslint-disable-next-line no-console
         console.warn(
           `PosableModel: no material slot named "${dotRegion}" found in ${modelPath}.`,
         );
@@ -2630,6 +2651,7 @@ function PosableModel({
     });
 
     dotUniforms.uBlend.value = 0;
+    renderNeeded.current = true;
   }, [
     view,
     scene,
@@ -2668,6 +2690,11 @@ function PosableModel({
       // frame forever.
       if (!isTarget && current <= 0.0001 && !action.isRunning()) continue;
 
+      // (Deliberately left to creep toward 1 on its own, with no "close
+      // enough" shortcut: three.js blends a pose slightly differently at
+      // exactly 1 than just below it, so forcing it there would shift the
+      // body by a hair. The weight stops changing by itself after about
+      // 15 seconds, and the picture stops being redrawn then.)
       const next = current + (targetWeight - current) * k;
       action.setEffectiveWeight(next);
 
@@ -2685,18 +2712,18 @@ function PosableModel({
     // once, since they all share the same uniforms object (see
     // dotUniforms / createDotCloudMaterial).
     const hk = 1 - Math.exp(-delta * HIGHLIGHT_FADE_SPEED);
-    dotUniforms.uBlend.value += (1 - dotUniforms.uBlend.value) * hk;
+    if (easeToward(dotUniforms.uBlend, 1, hk)) renderNeeded.current = true;
 
     // Same easing for the crevice darkening, from 0 up to AO_STRENGTH
     // once the bake has landed (see aoTargetStrength)...
     const ak = 1 - Math.exp(-delta * AO_FADE_SPEED);
-    dotUniforms.uAOStrength.value +=
-      (aoTargetStrength.current - dotUniforms.uAOStrength.value) * ak;
+    if (easeToward(dotUniforms.uAOStrength, aoTargetStrength.current, ak))
+      renderNeeded.current = true;
 
     // ...and for the dots fading in once they've been placed.
     const rk = 1 - Math.exp(-delta * DOT_REVEAL_SPEED);
-    dotUniforms.uReveal.value +=
-      (revealTarget.current - dotUniforms.uReveal.value) * rk;
+    if (easeToward(dotUniforms.uReveal, revealTarget.current, rk))
+      renderNeeded.current = true;
   });
 
   // Renders the frame. Priority 1 takes over R3F's own render call, and
@@ -2707,26 +2734,33 @@ function PosableModel({
   // organ images are placed here, once the pose and camera are final.
   //
   // Depth passes, each only when its picture would actually change:
-  // - the key light's shadow map: when the body moves (pose);
+  // - the key light's shadow map and the floor shadow: when the body
+  //   moves (pose);
   // - the body depth from the camera: when the body or the camera moves,
   //   or the canvas is resized.
-  // Then the whole scene to the screen as usual, every frame. Once a pose
-  // and the camera have settled, the two extra passes stop entirely.
+  // Then the whole scene to the screen -- again only if something in it
+  // changed: the pose, the camera, the canvas size, a fade or the glitch
+  // still running, new dots or images. Once everything has settled
+  // nothing is drawn at all and the canvas simply keeps showing its last
+  // picture, so a still model costs the graphics card nothing.
   //
   // "Moved" is checked exactly: every node's world matrix (bones included)
   // and the camera's matrices are compared with the last pass's copy.
   const [passState] = useState(() => ({
     pose: [] as number[],
-    view: new Float32Array(32),
+    // 64-bit like the matrices themselves: a 32-bit copy never compares
+    // equal to them, which made the camera look like it moved every frame.
+    view: new Float64Array(32),
     hasShadow: false,
     hasBodyDepth: false,
+    hasGroundShadow: false,
     // Which region the organ images last saw as selected, and how long
     // (seconds) it has been selected for -- see ORGAN_IMAGE_SHOW_DELAY.
     imageRegion: null as string | null,
     imageRegionAge: 0,
   }));
   useFrame((state, delta) => {
-    const { gl, camera } = state;
+    const { camera } = state;
 
     gl.getDrawingBufferSize(drawingBufferSize);
     let resized = false;
@@ -2779,7 +2813,18 @@ function PosableModel({
     const renderShadow = poseChanged || !passState.hasShadow;
     const renderBodyDepth =
       poseChanged || viewChanged || resized || !passState.hasBodyDepth;
-    if (renderShadow || renderBodyDepth) {
+    const ground = groundShadow.current;
+    const renderGround =
+      !!ground && (poseChanged || !passState.hasGroundShadow);
+    let dirty =
+      renderNeeded.current ||
+      poseChanged ||
+      viewChanged ||
+      resized ||
+      renderShadow ||
+      renderBodyDepth ||
+      renderGround;
+    if (renderShadow || renderBodyDepth || renderGround) {
       const clouds = dotCloudsRef.current;
       for (const dots of clouds) dots.visible = false;
       const previousTarget = gl.getRenderTarget();
@@ -2792,6 +2837,10 @@ function PosableModel({
         gl.setRenderTarget(keyShadow.target);
         gl.render(scene, keyShadow.camera);
         passState.hasShadow = true;
+      }
+      if (renderGround && ground) {
+        ground.render(gl, state.scene);
+        passState.hasGroundShadow = true;
       }
       gl.setRenderTarget(previousTarget);
       for (const dots of clouds) dots.visible = true;
@@ -2827,7 +2876,11 @@ function PosableModel({
         !hideOrgans && imageReady && overlay.region === activeRegionRef.current
           ? 1
           : 0;
+      const previousFade = overlay.fade;
+      const previousGlitch = overlay.glitch.value;
       overlay.fade += (target - overlay.fade) * ok;
+      if (Math.abs(target - overlay.fade) < SETTLE_EPSILON)
+        overlay.fade = target;
       // The glitch starts over each time this image starts to show, and
       // eases out (strong at first, settling at the end).
       if (target === 1 && !overlay.showing) overlay.glitchAge = 0;
@@ -2842,6 +2895,13 @@ function PosableModel({
       overlay.glitchSeed.value = Math.floor(
         overlay.glitchAge * ORGAN_IMAGE_GLITCH_RATE,
       );
+      if (
+        overlay.fade !== previousFade ||
+        overlay.glitch.value !== previousGlitch ||
+        overlay.glitch.value > 0
+      ) {
+        dirty = true;
+      }
       const show = overlay.fade > 0.003;
       overlay.sprite.visible = show;
       if (!show) continue;
@@ -2917,7 +2977,8 @@ function PosableModel({
         .addScaledVector(_up, offsetY * scale);
     }
 
-    gl.render(state.scene, camera);
+    if (dirty) gl.render(state.scene, camera);
+    renderNeeded.current = false;
   }, 1);
 
   return (
@@ -2976,12 +3037,25 @@ const HEMI_INTENSITY = 0.5;
 
 function CameraRig({ view }: { view: ViewKey }) {
   const target = useRef(new Vector3(...VIEWS.reset.target));
+  const [goal] = useState(() => ({
+    position: new Vector3(),
+    target: new Vector3(),
+  }));
 
   useFrame((state, dt) => {
     const { camera } = state;
     const k = 1 - Math.exp(-dt * 3.5);
-    camera.position.lerp(new Vector3(...VIEWS[view].camPos), k);
-    target.current.lerp(new Vector3(...VIEWS[view].target), k);
+    const settle = CAMERA_SETTLE_DISTANCE * CAMERA_SETTLE_DISTANCE;
+    goal.position.fromArray(VIEWS[view].camPos);
+    goal.target.fromArray(VIEWS[view].target);
+    // Ease toward the view, and arrive exactly once close enough -- so
+    // the camera comes to rest instead of creeping forever.
+    camera.position.lerp(goal.position, k);
+    if (camera.position.distanceToSquared(goal.position) < settle)
+      camera.position.copy(goal.position);
+    target.current.lerp(goal.target, k);
+    if (target.current.distanceToSquared(goal.target) < settle)
+      target.current.copy(goal.target);
     camera.lookAt(target.current);
   });
 
@@ -3008,6 +3082,27 @@ export default function ModelScene({
   const model = MODELS[modelKey];
   // The "Hide organs" switch: off = organ images, on = colored dots.
   const [hideOrgans, setHideOrgans] = useState(false);
+  const groundShadow = useRef<GroundShadowHandle>(null);
+  // The other model is fetched and prepared in the background once the
+  // one on screen is showing, while the visitor is looking at it -- so
+  // the Female / Male toggle switches without a wait. Skipped when the
+  // browser asks to save data (it is then loaded on the switch instead).
+  const [prewarmOthers, setPrewarmOthers] = useState(false);
+  const prewarmScheduled = useRef(false);
+  const handleDotsPlaced = useCallback(() => {
+    if (prewarmScheduled.current) return;
+    prewarmScheduled.current = true;
+    const { connection } = navigator as Navigator & {
+      connection?: { saveData?: boolean };
+    };
+    if (connection?.saveData) return;
+    const start = () => setPrewarmOthers(true);
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(start, { timeout: 3000 });
+    } else {
+      setTimeout(start, 1500);
+    }
+  }, []);
 
   return (
     <div
@@ -3016,7 +3111,9 @@ export default function ModelScene({
     >
       <Canvas
         // No three.js shadow maps: the key light's shadows are rendered by
-        // PosableModel's own pass (and ContactShadows renders its own).
+        // PosableModel's own pass (and GroundShadow renders its own).
+        // (Anti-aliasing stays on, the default: turning it off changed a
+        // pixel of the picture here and there.)
         gl={{ alpha: true }}
         // R3F defaults to ACES tone mapping, which pulls pure white down to
         // a light grey -- the model could never match the white page. The
@@ -3029,8 +3126,6 @@ export default function ModelScene({
         camera={{ position: VIEWS.reset.camPos, fov: 40 }}
         className="h-full w-full"
       >
-        <fog attach="fog" args={[FOG_COLOR, 6, 16]} />
-
         <hemisphereLight
           args={[HEMI_SKY_COLOR, HEMI_GROUND_COLOR, HEMI_INTENSITY]}
         />
@@ -3051,10 +3146,21 @@ export default function ModelScene({
           model={model}
           view={view}
           hideOrgans={hideOrgans}
+          groundShadow={groundShadow}
+          onDotsPlaced={handleDotsPlaced}
         />
         <CameraRig view={view} />
+        {prewarmOthers &&
+          (Object.keys(MODELS) as ModelKey[])
+            .filter((key) => key !== modelKey)
+            .map((key) => (
+              <Suspense key={key} fallback={null}>
+                <ModelPrewarm model={MODELS[key]} />
+              </Suspense>
+            ))}
 
-        <ContactShadows
+        <GroundShadow
+          ref={groundShadow}
           position={[0, 0.001, 0]}
           opacity={0.55}
           scale={10}
@@ -3129,6 +3235,16 @@ export default function ModelScene({
   );
 }
 
-// Both models load up front, so the toggle switches without a wait.
-useGLTF.preload(FEMALE_MODEL_PATH);
-useGLTF.preload(MALE_MODEL_PATH);
+// The model shown first starts downloading right away, together with its
+// shipped dot file unless this browser already has the dots saved, and
+// the background worker its dots are built in starts up meanwhile. The
+// other model follows in the background once this one is on screen (see
+// ModelPrewarm).
+useGLTF.preload(MODELS[DEFAULT_MODEL].path);
+if (typeof window !== "undefined") {
+  warmUpDotWorker();
+  const firstModel = MODELS[DEFAULT_MODEL].path;
+  void hasDotBake(firstModel).then((saved) => {
+    if (!saved) void preloadDotBakeFile(firstModel);
+  });
+}

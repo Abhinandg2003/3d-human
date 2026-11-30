@@ -53,6 +53,28 @@ export async function loadDotBake(model: string, key: string): Promise<SavedDotB
   });
 }
 
+/** Is there any saved bake for this model (whatever settings it was for)? */
+export async function hasDotBake(model: string): Promise<boolean> {
+  const db = await openDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const request = db.transaction(STORE, "readonly").objectStore(STORE).getKey(model);
+      request.onsuccess = () => {
+        resolve(request.result !== undefined);
+        db.close();
+      };
+      request.onerror = () => {
+        resolve(false);
+        db.close();
+      };
+    } catch {
+      resolve(false);
+      db.close();
+    }
+  });
+}
+
 export async function saveDotBake(model: string, bake: SavedDotBake): Promise<void> {
   const db = await openDb();
   if (!db) return;
