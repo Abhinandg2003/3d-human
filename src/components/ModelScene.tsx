@@ -319,7 +319,9 @@ const FEMALE_HIGHLIGHT_BLEND_RADIUS_OVERRIDES: Record<string, number> = {
   femalethighs: 0.15,
   femalegenitals: 0.15,
   femalecalves: 0.15,
-  femaleoral: 0.15,
+  femaleeyes: 0.07,
+    femaleoral: 0.07,
+      femalepancreas: 0.07,
 };
 
 const MALE_HIGHLIGHT_BLEND_RADIUS_OVERRIDES: Record<string, number> = {
