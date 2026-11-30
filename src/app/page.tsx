@@ -432,7 +432,7 @@ export default function Home() {
   return (
     <main className="relative flex flex-col lg:flex-row bg-[#f9f9f9]">
  
-      <div className="h-10 w-fit  absolute z-999 top-0 right-0  md:left-0 mx-5 mt-5">
+      <div className="h-10 w-fit  absolute z-999 top-0 left-0 mx-5 mt-5">
         <h1 className=" font-semibold text-xl md:text-2xl sm:text-3xl text-black ">Patient One</h1>
 
       </div>

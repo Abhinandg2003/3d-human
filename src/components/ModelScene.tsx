@@ -3217,12 +3217,18 @@ export default function ModelScene({
         <div className="w-full h-full bg-gradient-to-t from-[#f9f9f9] to-transparent" />
       </div>
 
-      <div className="absolute top-1/2 -translate-y-1/2 left-1 sm:left-2 flex flex-col items-start justify-center gap-1 sm:gap-1.5 px-2 sm:px-4">
+      {/* The body-part menu. On phones and tablets it starts at the top,
+          just under the "Patient One" title, and scrolls when the list is
+          taller than the space (the bottom padding lets the last button
+          scroll clear of the fade at the bottom). On desktop (lg) it is
+          centered as before, and only scrolls if the window is too short
+          to show the whole list. The scrollbar itself is hidden. */}
+      <div className="absolute left-1 sm:left-2 top-14 bottom-0 lg:top-12 lg:bottom-12 flex flex-col items-start justify-start lg:justify-center-safe gap-1 sm:gap-1.5 px-2 sm:px-4 pt-1 pb-[10vh] lg:py-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {(Object.keys(VIEWS) as ViewKey[]).map((key) => (
           <button
             key={key}
             onClick={() => onViewChange(key)}
-            className={`flex items-center gap-1.5 sm:gap-2 rounded-full border pl-1 pr-3 py-1.5 text-sm sm:pl-1 sm:pr-3 sm:py-1 sm:text-sm font-medium transition-colors ${
+            className={`flex shrink-0 items-center gap-1.5 sm:gap-2 rounded-full border pl-1 pr-3 py-1.5 text-sm sm:pl-1 sm:pr-3 sm:py-1 sm:text-sm font-medium transition-colors ${
               view === key
                 ? "border-blue-400/0 bg-white/50 text-black shadow-md shadow-black/5 backdrop-blur-2xl hover:text-black"
                 : "border-slate-300/0 bg-white/0 text-black/50 hover:bg-slate-100/0 hover:text-black"
