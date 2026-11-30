@@ -3223,7 +3223,7 @@ export default function ModelScene({
           scroll clear of the fade at the bottom). On desktop (lg) it is
           centered as before, and only scrolls if the window is too short
           to show the whole list. The scrollbar itself is hidden. */}
-      <div className="absolute left-1 sm:left-2 top-14 bottom-0 lg:top-12 lg:bottom-12 flex flex-col items-start justify-start lg:justify-center-safe gap-1 sm:gap-1.5 px-2 sm:px-4 pt-1 pb-[10vh] lg:py-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="absolute left-1 sm:left-2 top-14 bottom-0 lg:top-14 lg:bottom-12 flex flex-col items-start justify-start lg:justify-center-safe gap-1 sm:gap-1.5 px-2 sm:px-4 pt-1 pb-[10vh] lg:py-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {(Object.keys(VIEWS) as ViewKey[]).map((key) => (
           <button
             key={key}
