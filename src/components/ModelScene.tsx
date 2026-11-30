@@ -60,15 +60,15 @@ export type ViewKey =
   | "genitals"
   | "bones"
   | "feet";
-  // | "arms"
-  // | "thighs"
-  // | "calves";
+// | "arms"
+// | "thighs"
+// | "calves";
 type Vector3Tuple = [number, number, number];
 
 // The two rigged/posable models the toggle switches between (see MODELS
 // below for each one's pose and material names).
 const FEMALE_MODEL_PATH = "/female-rigged-nomeshsculpt_pancreas.glb";
-const MALE_MODEL_PATH = "/Man_Mesh_clean9.glb";
+const MALE_MODEL_PATH = "/Man_Mesh_clean10.glb";
 
 const VIEWS: Record<
   ViewKey,
@@ -76,25 +76,45 @@ const VIEWS: Record<
 > = {
   // The order here is the order of the sidebar buttons. Brain / Mental
   // Health and Bone & Muscle / Feet share a picture, so they are kept apart.
-  reset: { label: "Full Body", camPos: [-0.25, 1.45, 1.35], target: [-0.1, 1.38, 0] },
+  reset: {
+    label: "Full Body",
+    camPos: [-0.25, 1.45, 1.35],
+    target: [-0.1, 1.38, 0],
+  },
   head2: { label: "Brain", camPos: [-0.75, 1.75, 0.85], target: [0, 1.4, 0] },
   eyes: { label: "Eyes", camPos: [0, 1.52, 0.6], target: [0, 1.5, 0] },
   // Seen from her left side, so her face points to the left of the screen
   // -- the same way the GI & oral picture is drawn.
-  oral: { label: "GI & Oral", camPos: [0.75, 1.46, 0.05], target: [0, 1.44, 0.02] },
+  oral: {
+    label: "GI & Oral",
+    camPos: [0.75, 1.46, 0.05],
+    target: [0, 1.44, 0.02],
+  },
   thyroid: { label: "Thyroid", camPos: [0.25, 1.15, 0.7], target: [0, 1.4, 0] },
-  bones: { label: "Bone & Muscle", camPos: [-0, 0.65, 1.25], target: [0, 0.75, 0] },
+  bones: {
+    label: "Bone & Muscle",
+    camPos: [-0, 0.65, 1.25],
+    target: [0, 0.75, 0],
+  },
   heart: { label: "Heart", camPos: [0.45, 1.45, 1.25], target: [0, 1.38, 0] },
   blood: { label: "Blood", camPos: [0, 1.35, 1.0], target: [0, 1.28, 0] },
   lungs: { label: "Lungs", camPos: [-0, 1.35, 0.9], target: [0, 1.28, 0] },
   liver: { label: "Liver", camPos: [-0.45, 1.25, 0.6], target: [0, 1.18, 0] },
   pancreas: { label: "Pancreas", camPos: [0, 1.22, 0.8], target: [0, 1.14, 0] },
   kidney: { label: "Kidney", camPos: [0, 1.25, 0.85], target: [0, 1.1, 0] },
-  genitals: { label: "Reproductive", camPos: [-0, 1.05, 1.0], target: [0, 0.9, 0] },
+  genitals: {
+    label: "Reproductive",
+    camPos: [-0, 1.05, 1.0],
+    target: [0, 0.9, 0],
+  },
   // Same region, image and pose as Brain, with its own button and data.
   // The camera sits a little further round to the front and lower than
   // Brain's, so choosing it visibly moves the view.
-  mental: { label: "Mental Health", camPos: [-0.8, 1.7, .9], target: [0, 1.4, 0] },
+  mental: {
+    label: "Mental Health",
+    camPos: [-0.8, 1.7, 0.9],
+    target: [0, 1.4, 0],
+  },
   // The calves, seen from the front.
   feet: { label: "Feet", camPos: [-0, 0.5, -1.25], target: [0, 0.35, 0] },
   // arms: { label: "Arms", camPos: [0.7, 1.35, 1.3], target: [0.5, 1.25, 0] },
@@ -290,6 +310,9 @@ const MALE_HIGHLIGHT_BLEND_RADIUS_OVERRIDES: Record<string, number> = {
   thighs: 0.25,
   genitals: 0.25,
   calves: 0.2,
+  eyes: 0.07,
+  oral: 0.07,
+  pancreas: 0.1
 };
 
 // ---------------------------------------------------------------------
@@ -375,11 +398,15 @@ interface OrganImage extends OrganImagePlacement {
 }
 
 /** The same placement on the other side of the body (x flipped). */
-function mirrorPlacement<T extends Partial<OrganImagePlacement>>(placement: T): T {
+function mirrorPlacement<T extends Partial<OrganImagePlacement>>(
+  placement: T,
+): T {
   const { modelOffset, offset } = placement;
   return {
     ...placement,
-    ...(modelOffset && { modelOffset: [-modelOffset[0], modelOffset[1], modelOffset[2] ?? 0] }),
+    ...(modelOffset && {
+      modelOffset: [-modelOffset[0], modelOffset[1], modelOffset[2] ?? 0],
+    }),
     ...(offset && { offset: [-offset[0], offset[1]] }),
   };
 }
@@ -387,7 +414,8 @@ function mirrorPlacement<T extends Partial<OrganImagePlacement>>(placement: T): 
 /** An organ image's settings for its mirrored copy (see `mirror`). */
 function mirrorOrganImage(cfg: OrganImage): OrganImage {
   const mirrored: OrganImage = mirrorPlacement(cfg);
-  if (cfg.position) mirrored.position = [-cfg.position[0], cfg.position[1], cfg.position[2]];
+  if (cfg.position)
+    mirrored.position = [-cfg.position[0], cfg.position[1], cfg.position[2]];
   if (cfg.anchor) mirrored.anchor = [1 - cfg.anchor[0], cfg.anchor[1]];
   if (cfg.rotation) mirrored.rotation = -cfg.rotation;
   if (cfg.responsive) {
@@ -403,48 +431,216 @@ function mirrorOrganImage(cfg: OrganImage): OrganImage {
 // offsets below are starting guesses -- tune them per organ.
 // A file that doesn't exist is silently skipped (that region stays blank).
 const FEMALE_ORGAN_IMAGES: Record<string, OrganImage> = {
-  femalebrainfinal: { src: "/images/organs/brain.webp", width: 0.26, opacity: 0.25, scale: .85, modelOffset: [.025, -0.05] },
-  femaleeyes: { src: "/images/organs/eyes.webp", width: 0.12, opacity: 0.4, scale: 1, position: [0, 1.505, 0.1] },
-  femaleoral: { src: "/images/organs/gi_oral.webp", width: 0.22, opacity: 0.3, scale: .9, position: [0, 1.42, 0.009], pinTo: "position" },
-  femalethyroid: { src: "/images/organs/thyroid.webp", width: 0.12, opacity: 0.25, scale: .7 },
-  femaleheart: { src: "/images/organs/heart_vascular.webp", width: 0.2, opacity: 0.25, scale: .9,  modelOffset: [-.035, -0.02], position: [-0.0, 1.22, 0.1]},
-  femaleblood: { src: "/images/organs/blood.webp", width: 0.2, opacity: 0.25, scale: .85, position: [0, 1.22, 0.1] },
-  femalelungs: { src: "/images/organs/lungs.webp", width: 0.38, opacity: 0.25, scale: .8 , modelOffset: [.0, 0.05]},
-  femaleliver: { src: "/images/organs/liver_biliary.webp", width: 0.26, opacity: 0.25, scale: .8, modelOffset: [0.05, -0.05] },
-  femalepancreas: { src: "/images/organs/pancreas.webp", width: 0.2, opacity: 0.25, scale: .9, position: [0.02, 1.13, 0.1],modelOffset: [.0, -0.05] },
-  femalekidney: { src: "/images/organs/kidney_urinary.webp", width: 0.24, opacity: 0.3, scale: 1.9, modelOffset: [-0.01, -0.04]  },
-  femalegenitals: { src: "/images/organs/reproductive_female.webp", width: 0.2, opacity: 0.4, scale: 1, modelOffset: [-0.005, 0.02], position: [0, 0.92, 0.1] },
+  femalebrainfinal: {
+    src: "/images/organs/brain.webp",
+    width: 0.26,
+    opacity: 0.25,
+    scale: 0.85,
+    modelOffset: [0.025, -0.05],
+  },
+  femaleeyes: {
+    src: "/images/organs/eyes.webp",
+    width: 0.12,
+    opacity: 0.4,
+    scale: 1,
+    position: [0, 1.505, 0.1],
+  },
+  femaleoral: {
+    src: "/images/organs/gi_oral.webp",
+    width: 0.22,
+    opacity: 0.3,
+    scale: 0.9,
+    position: [0, 1.42, 0.009],
+    pinTo: "position",
+  },
+  femalethyroid: {
+    src: "/images/organs/thyroid.webp",
+    width: 0.12,
+    opacity: 0.25,
+    scale: 0.7,
+  },
+  femaleheart: {
+    src: "/images/organs/heart_vascular.webp",
+    width: 0.2,
+    opacity: 0.25,
+    scale: 0.9,
+    modelOffset: [-0.035, -0.02],
+    position: [-0.0, 1.22, 0.1],
+  },
+  femaleblood: {
+    src: "/images/organs/blood.webp",
+    width: 0.2,
+    opacity: 0.25,
+    scale: 0.85,
+    position: [0, 1.22, 0.1],
+  },
+  femalelungs: {
+    src: "/images/organs/lungs.webp",
+    width: 0.38,
+    opacity: 0.25,
+    scale: 0.8,
+    modelOffset: [0.0, 0.05],
+  },
+  femaleliver: {
+    src: "/images/organs/liver_biliary.webp",
+    width: 0.26,
+    opacity: 0.25,
+    scale: 0.8,
+    modelOffset: [0.05, -0.05],
+  },
+  femalepancreas: {
+    src: "/images/organs/pancreas.webp",
+    width: 0.2,
+    opacity: 0.25,
+    scale: 0.9,
+    position: [0.02, 1.13, 0.1],
+    modelOffset: [0.0, -0.05],
+  },
+  femalekidney: {
+    src: "/images/organs/kidney_urinary.webp",
+    width: 0.24,
+    opacity: 0.3,
+    scale: 1.9,
+    modelOffset: [-0.01, -0.04],
+  },
+  femalegenitals: {
+    src: "/images/organs/reproductive_female.webp",
+    width: 0.2,
+    opacity: 0.4,
+    scale: 1,
+    modelOffset: [-0.005, 0.02],
+    position: [0, 0.92, 0.1],
+  },
   // Bone & muscle: the thighs' region is BOTH thighs, so its center is
   // between the legs -- modelOffset x moves the picture onto one thigh.
-  femalethighs: { src: "/images/organs/bone_muscle.webp", mirror: true, width: 0.16, opacity: 0.25, scale: 1.1, modelOffset: [0.09, 0], position: [0.09, 0.75, 0.08] },
+  femalethighs: {
+    src: "/images/organs/bone_muscle.webp",
+    mirror: true,
+    width: 0.16,
+    opacity: 0.25,
+    scale: 1.1,
+    modelOffset: [0.09, 0],
+    position: [0.09, 0.75, 0.08],
+  },
   // Feet: the same picture on both calves (the region is BOTH calves).
-  femalecalves: { src: "/images/organs/bone_muscle.webp", mirror: true, width: 0.12, opacity: 0.25, scale: 1.3, modelOffset: [0.085, 0], position: [0.075, 0.33, 0.05] },
+  femalecalves: {
+    src: "/images/organs/bone_muscle.webp",
+    mirror: true,
+    width: 0.12,
+    opacity: 0.25,
+    scale: 1.3,
+    modelOffset: [0.085, 0],
+    position: [0.075, 0.33, 0.05],
+  },
 };
 // Same images and settings as the female model, keyed by the man's own
 // material slot names. Tune them separately from hers here.
 const MALE_ORGAN_IMAGES: Record<string, OrganImage> = {
-  head3: { src: "/images/organs/brain.webp", width: 0.26, opacity: 0.25, scale: .97, modelOffset: [.015, -0.058] },
-  eyes: { src: "/images/organs/eyes.webp", width: 0.12, opacity: 0.25, scale: 1.2, position: [0, 1.538, 0.1] },
-  oral: { src: "/images/organs/gi_oral.webp", width: 0.22, opacity: 0.25, scale: 1, position: [0, 1.44, 0.04], pinTo: "position" },
-  thyroid2: { src: "/images/organs/thyroid.webp", width: 0.12, opacity: 0.25, scale: .7 },
-  heart3: { src: "/images/organs/heart_vascular.webp", width: 0.2, opacity: 0.25, scale: .9,  modelOffset: [-.008, 0] },
-  blood: { src: "/images/organs/blood.webp", width: 0.2, opacity: 0.25, scale: 1, position: [0., 1.22, 0.1] },
-  lungs3: { src: "/images/organs/lungs.webp", width: 0.38, opacity: 0.25, scale: .85 , modelOffset: [-0.004, 0.083]},
-  liver3: { src: "/images/organs/liver_biliary.webp", width: 0.26, opacity: 0.25, scale: .85, modelOffset: [0.01, -0.03] },
-  pancreas: { src: "/images/organs/pancreas.webp", width: 0.2, opacity: 0.25, scale: 1, position: [-0.02, 1.08, 0.1] },
-  kidney4: { src: "/images/organs/kidney_urinary.webp", width: 0.24, opacity: 0.25, scale: 2.1, modelOffset: [-0.01, -0.04]  },
-  genitals: { src: "/images/organs/reproductive_male.webp", width: 0.12, opacity: 0.4, scale: 1, modelOffset: [0, 0.02], position: [0, 0.9, 0.1] },
+  head3: {
+    src: "/images/organs/brain.webp",
+    width: 0.26,
+    opacity: 0.25,
+    scale: 0.97,
+    modelOffset: [0.015, -0.058],
+  },
+  eyes: {
+    src: "/images/organs/eyes.webp",
+    width: 0.12,
+    opacity: 0.25,
+    scale: 1.2,
+    position: [0, 1.538, 0.1],
+  },
+  oral: {
+    src: "/images/organs/gi_oral.webp",
+    width: 0.22,
+    opacity: 0.25,
+    scale: 1,
+    position: [0, 1.44, 0.04],
+    pinTo: "position",
+  },
+  thyroid2: {
+    src: "/images/organs/thyroid.webp",
+    width: 0.12,
+    opacity: 0.25,
+    scale: 0.7,
+  },
+  heart3: {
+    src: "/images/organs/heart_vascular.webp",
+    width: 0.2,
+    opacity: 0.25,
+    scale: 0.9,
+    modelOffset: [-0.008, 0],
+  },
+  blood: {
+    src: "/images/organs/blood.webp",
+    width: 0.2,
+    opacity: 0.25,
+    scale: 1,
+    position: [0, 1.22, 0.1],
+  },
+  lungs3: {
+    src: "/images/organs/lungs.webp",
+    width: 0.38,
+    opacity: 0.25,
+    scale: 0.85,
+    modelOffset: [-0.004, 0.083],
+  },
+  liver3: {
+    src: "/images/organs/liver_biliary.webp",
+    width: 0.26,
+    opacity: 0.25,
+    scale: 0.85,
+    modelOffset: [0.01, -0.03],
+  },
+  pancreas: {
+    src: "/images/organs/pancreas.webp",
+    width: 0.2,
+    opacity: 0.25,
+    scale: 1,
+    position: [-0.02, 1.08, 0.1],
+  },
+  kidney4: {
+    src: "/images/organs/kidney_urinary.webp",
+    width: 0.24,
+    opacity: 0.25,
+    scale: 2.1,
+    modelOffset: [-0.01, -0.04],
+  },
+  genitals: {
+    src: "/images/organs/reproductive_male.webp",
+    width: 0.12,
+    opacity: 0.4,
+    scale: 1,
+    modelOffset: [0, 0.02],
+    position: [0, 0.9, 0.1],
+  },
   // Bone & muscle on one thigh -- see the note in the female table.
-  thighs: { src: "/images/organs/bone_muscle.webp", mirror: true, width: 0.16, opacity: 0.25, scale: 1.2, modelOffset: [0.08, -0.04], position: [0.1, 0.78, 0.08] },
+  thighs: {
+    src: "/images/organs/bone_muscle.webp",
+    mirror: true,
+    width: 0.16,
+    opacity: 0.25,
+    scale: 1.2,
+    modelOffset: [0.08, -0.04],
+    position: [0.1, 0.78, 0.08],
+  },
   // Feet: the same picture on both calves.
-  calves: { src: "/images/organs/bone_muscle.webp", mirror: true, width: 0.12, opacity: 0.25, scale: 1.5, modelOffset: [0.11, -0.035], position: [0.08, 0.30, 0.05] },
+  calves: {
+    src: "/images/organs/bone_muscle.webp",
+    mirror: true,
+    width: 0.12,
+    opacity: 0.25,
+    scale: 1.5,
+    modelOffset: [0.11, -0.035],
+    position: [0.08, 0.3, 0.05],
+  },
 };
 
 // --- Image tuning knobs (apply to EVERY organ image, on top of each
 // organ's own width / opacity above) ---
 // Overall size multiplier. 1 = the per-organ widths as written, 1.2 = 20%
 // bigger everywhere.
-const ORGAN_IMAGE_SCALE = .7;
+const ORGAN_IMAGE_SCALE = 0.7;
 // Overall opacity multiplier, 0..1. 1 = fully opaque, 0.5 = half
 // see-through. Multiplied with an organ's own `opacity`, if it has one.
 const ORGAN_IMAGE_OPACITY = 1;
@@ -591,7 +787,8 @@ const BUTTON_RING_CIRCUMFERENCE = 2 * Math.PI * BUTTON_RING_RADIUS;
 const BUTTON_RING_SEGMENT_COUNT = 6;
 const BUTTON_RING_SEGMENT_GAP = 4;
 const BUTTON_RING_SEGMENT_LENGTH =
-  (BUTTON_RING_CIRCUMFERENCE - BUTTON_RING_SEGMENT_COUNT * BUTTON_RING_SEGMENT_GAP) /
+  (BUTTON_RING_CIRCUMFERENCE -
+    BUTTON_RING_SEGMENT_COUNT * BUTTON_RING_SEGMENT_GAP) /
   BUTTON_RING_SEGMENT_COUNT;
 const BUTTON_RING_TRACK_COLOR = "#e5e7eb";
 
@@ -615,7 +812,10 @@ const BUTTON_RING_SCORE_HEX: Record<StatusColor, string> = {
 // Same grade -> {segments, color} mapping as the main page's
 // GRADE_RING_CONFIG: S = all 6 segments green, A = 5 green, B = 4 yellow,
 // C = 3 yellow, D = 2 red, E = 1 red, F = 0 segments.
-const BUTTON_GRADE_RING_CONFIG: Record<string, { segments: number; color: StatusColor }> = {
+const BUTTON_GRADE_RING_CONFIG: Record<
+  string,
+  { segments: number; color: StatusColor }
+> = {
   S: { segments: 6, color: "green" },
   A: { segments: 5, color: "green" },
   B: { segments: 4, color: "yellow" },
@@ -653,7 +853,9 @@ function ButtonGradeRing({ score }: { score: number }) {
               strokeDasharray={`${BUTTON_RING_SEGMENT_LENGTH} ${
                 BUTTON_RING_CIRCUMFERENCE - BUTTON_RING_SEGMENT_LENGTH
               }`}
-              strokeDashoffset={-(i * (BUTTON_RING_SEGMENT_LENGTH + BUTTON_RING_SEGMENT_GAP))}
+              strokeDashoffset={
+                -(i * (BUTTON_RING_SEGMENT_LENGTH + BUTTON_RING_SEGMENT_GAP))
+              }
               strokeLinecap="round"
             />
           );
@@ -707,7 +909,8 @@ function collectMeshVertexData(scene: Group): MeshVertexData[] {
   // so a cap parented to the head sits next to the head's vertices, not
   // at its own local origin.
   scene.updateWorldMatrix(true, true);
-  const reference = meshes.find((mesh) => (mesh as SkinnedMesh).isSkinnedMesh) ?? meshes[0];
+  const reference =
+    meshes.find((mesh) => (mesh as SkinnedMesh).isSkinnedMesh) ?? meshes[0];
   const toReference = new Matrix4();
   const v = new Vector3();
   return meshes.map((mesh) => {
@@ -715,7 +918,9 @@ function collectMeshVertexData(scene: Group): MeshVertexData[] {
     const positions = new Float32Array(posAttr.count * 3);
     meshToReferenceMatrix(mesh, reference, toReference);
     for (let i = 0; i < posAttr.count; i++) {
-      v.fromBufferAttribute(posAttr, i).applyMatrix4(toReference).toArray(positions, i * 3);
+      v.fromBufferAttribute(posAttr, i)
+        .applyMatrix4(toReference)
+        .toArray(positions, i * 3);
     }
     return { mesh, positions, regionName: getRegionName(mesh) };
   });
@@ -732,11 +937,18 @@ class PointGrid {
   private cellSize: number;
   private cells = new Map<string, number[]>();
 
-  constructor(private points: Float32Array, radius: number) {
+  constructor(
+    private points: Float32Array,
+    radius: number,
+  ) {
     this.cellSize = radius;
     const count = points.length / 3;
     for (let i = 0; i < count; i++) {
-      const key = this.keyFor(points[i * 3], points[i * 3 + 1], points[i * 3 + 2]);
+      const key = this.keyFor(
+        points[i * 3],
+        points[i * 3 + 1],
+        points[i * 3 + 2],
+      );
       let bucket = this.cells.get(key);
       if (!bucket) {
         bucket = [];
@@ -770,7 +982,9 @@ class PointGrid {
             const px = this.points[i * 3];
             const py = this.points[i * 3 + 1];
             const pz = this.points[i * 3 + 2];
-            const ddx = px - x, ddy = py - y, ddz = pz - z;
+            const ddx = px - x,
+              ddy = py - y,
+              ddz = pz - z;
             const distSq = ddx * ddx + ddy * ddy + ddz * ddz;
             if (distSq < best) best = distSq;
           }
@@ -800,7 +1014,7 @@ class PointGrid {
 function buildVertexHighlightFields(
   scene: Group,
   regionNames: string[],
-  getRadius: (region: string) => number
+  getRadius: (region: string) => number,
 ): Map<string, Record<string, Float32Array>> {
   const meshData = collectMeshVertexData(scene);
   const result = new Map<string, Record<string, Float32Array>>();
@@ -929,7 +1143,11 @@ interface MergedSurface {
  * its node transform -- the bind matrices cancel that out (here: the
  * Armature's 0.026 scale) -- so this, not matrixWorld, is its real space.
  */
-function boneSkinningMatrix(mesh: SkinnedMesh, boneIndex: number, target: Matrix4): Matrix4 {
+function boneSkinningMatrix(
+  mesh: SkinnedMesh,
+  boneIndex: number,
+  target: Matrix4,
+): Matrix4 {
   const bone = mesh.skeleton.bones[boneIndex];
   if (mesh.bindMode === "attached") {
     // Drawn as matrixWorld * bindMatrixInverse * bone * boneInverse *
@@ -958,10 +1176,17 @@ function boneSkinningMatrix(mesh: SkinnedMesh, boneIndex: number, target: Matrix
  *   with even if a pose has already started blending in;
  * - anything else: through the root bone's skinning.
  */
-function meshToReferenceMatrix(mesh: Mesh, reference: Mesh, target: Matrix4): Matrix4 {
+function meshToReferenceMatrix(
+  mesh: Mesh,
+  reference: Mesh,
+  target: Matrix4,
+): Matrix4 {
   const ref = reference as SkinnedMesh;
   if (!ref.isSkinnedMesh || !ref.skeleton) {
-    return target.copy(reference.matrixWorld).invert().multiply(mesh.matrixWorld);
+    return target
+      .copy(reference.matrixWorld)
+      .invert()
+      .multiply(mesh.matrixWorld);
   }
   const skinning = new Matrix4();
   const skinned = mesh as SkinnedMesh;
@@ -977,17 +1202,22 @@ function meshToReferenceMatrix(mesh: Mesh, reference: Mesh, target: Matrix4): Ma
       break;
     }
   }
-  return boneSkinningMatrix(ref, boneIndex, target).invert().multiply(mesh.matrixWorld);
+  return boneSkinningMatrix(ref, boneIndex, target)
+    .invert()
+    .multiply(mesh.matrixWorld);
 }
 
 function buildMergedSurface(meshes: Mesh[]): MergedSurface {
   for (const mesh of meshes) mesh.updateWorldMatrix(true, false);
   for (const mesh of meshes) {
-    (mesh as SkinnedMesh).skeleton?.bones.forEach((bone) => bone.updateWorldMatrix(true, false));
+    (mesh as SkinnedMesh).skeleton?.bones.forEach((bone) =>
+      bone.updateWorldMatrix(true, false),
+    );
   }
   // The body (first skinned mesh) defines the shared space -- caps or
   // props parented to its bones can come first in the scene traversal.
-  const reference = meshes.find((mesh) => (mesh as SkinnedMesh).isSkinnedMesh) ?? meshes[0];
+  const reference =
+    meshes.find((mesh) => (mesh as SkinnedMesh).isSkinnedMesh) ?? meshes[0];
   let vertTotal = 0;
   let indexTotal = 0;
   for (const mesh of meshes) {
@@ -1133,9 +1363,13 @@ function toBakeSurface(surface: MergedSurface): BakeSurface {
 }
 
 /** Splits the bake's placed dots back out per body mesh. */
-function placedDotsToClouds(placed: PlacedDots, surface: MergedSurface): DotCloudData[] {
+function placedDotsToClouds(
+  placed: PlacedDots,
+  surface: MergedSurface,
+): DotCloudData[] {
   const counts = surface.meshes.map(() => 0);
-  for (let i = 0; i < placed.meshIndex.length; i++) counts[placed.meshIndex[i]]++;
+  for (let i = 0; i < placed.meshIndex.length; i++)
+    counts[placed.meshIndex[i]]++;
   const corners = counts.map((count) => new Uint32Array(count * 3));
   const barys = counts.map((count) => new Float32Array(count * 3));
   const spreads = counts.map((count) => new Float32Array(count));
@@ -1155,13 +1389,16 @@ function placedDotsToClouds(placed: PlacedDots, surface: MergedSurface): DotClou
       corners[meshIndex],
       barys[meshIndex],
       spreads[meshIndex],
-      surface.referenceToMeshScale[meshIndex]
-    )
+      surface.referenceToMeshScale[meshIndex],
+    ),
   );
 }
 
 /** Splits the bake's per-vertex openness back out per body mesh (by uuid). */
-function splitOcclusion(values: Float32Array, surface: MergedSurface): Map<string, Float32Array> {
+function splitOcclusion(
+  values: Float32Array,
+  surface: MergedSurface,
+): Map<string, Float32Array> {
   const result = new Map<string, Float32Array>();
   surface.meshes.forEach((mesh, meshIndex) => {
     const start = surface.vertOffsets[meshIndex];
@@ -1176,7 +1413,7 @@ function buildDotCloudData(
   corners: Uint32Array,
   bary: Float32Array,
   spread: Float32Array,
-  referenceToMeshScale: number
+  referenceToMeshScale: number,
 ): DotCloudData {
   const count = bary.length / 3;
   const { position, normal } = source.geometry.attributes;
@@ -1194,7 +1431,9 @@ function buildDotCloudData(
   const weights = new Float32Array(12);
 
   for (let d = 0; d < count; d++) {
-    let px = 0, py = 0, pz = 0;
+    let px = 0,
+      py = 0,
+      pz = 0;
     n.set(0, 0, 0);
     let influences = 0;
     for (let k = 0; k < 3; k++) {
@@ -1234,7 +1473,8 @@ function buildDotCloudData(
       for (let j = 0; j < 4; j++) {
         let best = -1;
         for (let s = 0; s < influences; s++) {
-          if (weights[s] > 0 && (best < 0 || weights[s] > weights[best])) best = s;
+          if (weights[s] > 0 && (best < 0 || weights[s] > weights[best]))
+            best = s;
         }
         if (best < 0) break;
         skinIndex[d * 4 + j] = bones[best];
@@ -1263,7 +1503,10 @@ function buildDotCloudData(
 }
 
 /** Carries one per-vertex value over to every dot (barycentric blend). */
-function interpolateToDots(values: Float32Array, data: DotCloudData): Float32Array {
+function interpolateToDots(
+  values: Float32Array,
+  data: DotCloudData,
+): Float32Array {
   const result = new Float32Array(data.count);
   for (let d = 0; d < data.count; d++) {
     result[d] =
@@ -1355,7 +1598,9 @@ function createDotUniforms(): DotUniforms {
     uKeyShadowDepthRange: { value: 1 },
     uKeyShadowStrength: { value: KEY_SHADOW_STRENGTH },
     // As a fraction of the shadow map's width.
-    uKeyShadowSoftness: { value: KEY_SHADOW_SOFTNESS / (2 * KEY_SHADOW_EXTENT) },
+    uKeyShadowSoftness: {
+      value: KEY_SHADOW_SOFTNESS / (2 * KEY_SHADOW_EXTENT),
+    },
     uKeyShadowNormalOffset: { value: KEY_SHADOW_NORMAL_OFFSET },
     uKeyShadowBias: { value: KEY_SHADOW_BIAS },
   };
@@ -1615,7 +1860,7 @@ const DOT_FRAGMENT_SHADER = /* glsl */ `
 
 function createDotCloudMaterial(
   uniforms: DotUniforms,
-  referenceToMeshScale: number
+  referenceToMeshScale: number,
 ): ShaderMaterial {
   const material = new ShaderMaterial({
     uniforms: {
@@ -1649,28 +1894,43 @@ function createDotCloud(data: DotCloudData, uniforms: DotUniforms): Mesh {
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
   geometry.setAttribute(
     "aCorner",
-    new BufferAttribute(new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), 2)
+    new BufferAttribute(new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), 2),
   );
-  geometry.setAttribute("position", new InstancedBufferAttribute(data.anchors, 3));
-  geometry.setAttribute("normal", new InstancedBufferAttribute(data.normals, 3));
+  geometry.setAttribute(
+    "position",
+    new InstancedBufferAttribute(data.anchors, 3),
+  );
+  geometry.setAttribute(
+    "normal",
+    new InstancedBufferAttribute(data.normals, 3),
+  );
   if (data.skinIndex && data.skinWeight) {
-    geometry.setAttribute("skinIndex", new InstancedBufferAttribute(data.skinIndex, 4));
-    geometry.setAttribute("skinWeight", new InstancedBufferAttribute(data.skinWeight, 4));
+    geometry.setAttribute(
+      "skinIndex",
+      new InstancedBufferAttribute(data.skinIndex, 4),
+    );
+    geometry.setAttribute(
+      "skinWeight",
+      new InstancedBufferAttribute(data.skinWeight, 4),
+    );
   }
   // Fully open until the crevice bake lands.
   geometry.setAttribute(
     "aOcclusion",
-    new InstancedBufferAttribute(new Float32Array(data.count).fill(1), 1)
+    new InstancedBufferAttribute(new Float32Array(data.count).fill(1), 1),
   );
   geometry.setAttribute(
     "aHighlightFrom",
-    new InstancedBufferAttribute(new Float32Array(data.count), 1)
+    new InstancedBufferAttribute(new Float32Array(data.count), 1),
   );
   geometry.setAttribute(
     "aHighlightTo",
-    new InstancedBufferAttribute(new Float32Array(data.count), 1)
+    new InstancedBufferAttribute(new Float32Array(data.count), 1),
   );
-  geometry.setAttribute("aSpread", new InstancedBufferAttribute(data.spread, 1));
+  geometry.setAttribute(
+    "aSpread",
+    new InstancedBufferAttribute(data.spread, 1),
+  );
   geometry.instanceCount = data.count;
 
   const material = createDotCloudMaterial(uniforms, data.referenceToMeshScale);
@@ -1766,7 +2026,7 @@ function pickRegionSamples(meshes: Mesh[], maxSamples: number) {
 function computeRegionCenter(
   samples: OrganOverlay["samples"],
   mode: "mean" | "bounds",
-  target: Vector3
+  target: Vector3,
 ): boolean {
   if (samples.length === 0) return false;
   _sum.set(0, 0, 0);
@@ -1775,7 +2035,8 @@ function computeRegionCenter(
   for (const { mesh, index } of samples) {
     _sample.fromBufferAttribute(mesh.geometry.attributes.position, index);
     const skinned = mesh as SkinnedMesh;
-    if (skinned.isSkinnedMesh && skinned.skeleton) skinned.applyBoneTransform(index, _sample);
+    if (skinned.isSkinnedMesh && skinned.skeleton)
+      skinned.applyBoneTransform(index, _sample);
     _sample.applyMatrix4(mesh.matrixWorld);
     _sum.add(_sample);
     _min.min(_sample);
@@ -1851,7 +2112,7 @@ function PosableModel({
   // Computed once when the scene loads (not per view change), since the
   // fields only depend on the model's own geometry.
   const highlightFieldsRef = useRef<Map<string, Record<string, Float32Array>>>(
-    new Map()
+    new Map(),
   );
 
   // Shared by every dot cloud's material (see createDotCloudMaterial) so
@@ -1868,7 +2129,9 @@ function PosableModel({
   const overlaysRef = useRef<OrganOverlay[]>([]);
   // Regions whose image has actually loaded. Only those fade their dots;
   // a region without a (working) image changes color instead.
-  const [imageRegions, setImageRegions] = useState<ReadonlySet<string>>(() => new Set());
+  const [imageRegions, setImageRegions] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // Region of the current view, so dot clouds created mid-way start out
   // with the right fade, and so the matching image is the one shown.
   const activeRegionRef = useRef<string | null>(null);
@@ -1877,7 +2140,7 @@ function PosableModel({
   // render pass at the bottom), which each dot checks to know whether the
   // body hides it.
   const [bodyDepthTarget] = useState(
-    () => new WebGLRenderTarget(1, 1, { depthTexture: new DepthTexture(1, 1) })
+    () => new WebGLRenderTarget(1, 1, { depthTexture: new DepthTexture(1, 1) }),
   );
   const [drawingBufferSize] = useState(() => new Vector2());
   useEffect(() => {
@@ -1889,15 +2152,34 @@ function PosableModel({
   // light, rendered every frame (so it follows every pose). An orthographic
   // camera, since the key is a directional light, framed around the body.
   const [keyShadow] = useState(() => {
-    const target = new WebGLRenderTarget(KEY_SHADOW_MAP_SIZE, KEY_SHADOW_MAP_SIZE, {
-      depthTexture: new DepthTexture(KEY_SHADOW_MAP_SIZE, KEY_SHADOW_MAP_SIZE),
-    });
+    const target = new WebGLRenderTarget(
+      KEY_SHADOW_MAP_SIZE,
+      KEY_SHADOW_MAP_SIZE,
+      {
+        depthTexture: new DepthTexture(
+          KEY_SHADOW_MAP_SIZE,
+          KEY_SHADOW_MAP_SIZE,
+        ),
+      },
+    );
     const e = KEY_SHADOW_EXTENT;
     const distance = 10;
-    const camera = new OrthographicCamera(-e, e, e, -e, distance - 3, distance + 3);
+    const camera = new OrthographicCamera(
+      -e,
+      e,
+      e,
+      -e,
+      distance - 3,
+      distance + 3,
+    );
     // Centered on the body (~1.6m tall, feet at the origin).
     const center = new Vector3(0, 0.85, 0);
-    camera.position.copy(new Vector3(...KEY_LIGHT_POS).normalize().multiplyScalar(distance).add(center));
+    camera.position.copy(
+      new Vector3(...KEY_LIGHT_POS)
+        .normalize()
+        .multiplyScalar(distance)
+        .add(center),
+    );
     camera.lookAt(center);
     camera.updateMatrixWorld(true);
     return { target, camera };
@@ -1907,7 +2189,7 @@ function PosableModel({
     dotUniforms.uKeyShadowMap.value = target.depthTexture;
     dotUniforms.uKeyShadowMatrix.value.multiplyMatrices(
       camera.projectionMatrix,
-      camera.matrixWorldInverse
+      camera.matrixWorldInverse,
     );
     dotUniforms.uKeyShadowDepthRange.value = camera.far - camera.near;
     return () => target.dispose();
@@ -1928,14 +2210,15 @@ function PosableModel({
     const regionNames = Array.from(
       new Set(
         Object.values(highlightRegionNames).filter(
-          (name): name is string => !!name
-        )
-      )
+          (name): name is string => !!name,
+        ),
+      ),
     );
     const fields = buildVertexHighlightFields(
       scene,
       regionNames,
-      (regionName) => highlightBlendRadiusOverrides[regionName] ?? HIGHLIGHT_BLEND_RADIUS
+      (regionName) =>
+        highlightBlendRadiusOverrides[regionName] ?? HIGHLIGHT_BLEND_RADIUS,
     );
     highlightFieldsRef.current = fields;
 
@@ -1989,7 +2272,8 @@ function PosableModel({
 
         // Carry the per-vertex highlight fields over to the dots, and
         // start them on the current view's region.
-        const sourceFields = highlightFieldsRef.current.get(data.source.uuid) ?? {};
+        const sourceFields =
+          highlightFieldsRef.current.get(data.source.uuid) ?? {};
         const dotFields: Record<string, Float32Array> = {};
         for (const [region, values] of Object.entries(sourceFields)) {
           dotFields[region] = interpolateToDots(values, data);
@@ -2013,7 +2297,9 @@ function PosableModel({
       for (const { dots, data } of clouds) {
         const values = openness.get(data.source.uuid);
         if (!values) continue;
-        const attr = dots.geometry.getAttribute("aOcclusion") as BufferAttribute;
+        const attr = dots.geometry.getAttribute(
+          "aOcclusion",
+        ) as BufferAttribute;
         (attr.array as Float32Array).set(interpolateToDots(values, data));
         attr.needsUpdate = true;
       }
@@ -2025,7 +2311,11 @@ function PosableModel({
       if (meshes.length === 0) return;
       const surface = buildMergedSurface(meshes);
       const bakeSurface = toBakeSurface(surface);
-      const key = dotBakeKey(bakeSurface, DOT_PLACEMENT_PARAMS, OCCLUSION_PARAMS);
+      const key = dotBakeKey(
+        bakeSurface,
+        DOT_PLACEMENT_PARAMS,
+        OCCLUSION_PARAMS,
+      );
 
       // Saved from an earlier visit, same model and settings?
       const saved = await loadDotBake(modelPath, key);
@@ -2038,7 +2328,11 @@ function PosableModel({
 
       // No -- compute both, in parallel. The dots show as soon as they're
       // ready; the darkening is applied once both are in.
-      const dotsTask = runDotBake({ job: "dots", surface: bakeSurface, params: DOT_PLACEMENT_PARAMS });
+      const dotsTask = runDotBake({
+        job: "dots",
+        surface: bakeSurface,
+        params: DOT_PLACEMENT_PARAMS,
+      });
       const occlusionTask = runDotBake({
         job: "occlusion",
         surface: bakeSurface,
@@ -2084,7 +2378,9 @@ function PosableModel({
     const bodyMeshes = collectBodyMeshes(scene);
 
     for (const [region, sourceCfg] of Object.entries(organImages)) {
-      const meshes = bodyMeshes.filter((mesh) => getRegionName(mesh) === region);
+      const meshes = bodyMeshes.filter(
+        (mesh) => getRegionName(mesh) === region,
+      );
       // No slot with this name: only shown if it has a fixed `position`.
       if (meshes.length === 0 && !sourceCfg.position) continue;
       const samples = pickRegionSamples(meshes, ORGAN_CENTER_SAMPLES);
@@ -2097,7 +2393,10 @@ function PosableModel({
             return;
           }
           sourceTexture.colorSpace = SRGBColorSpace;
-          const image = sourceTexture.image as { width: number; height: number };
+          const image = sourceTexture.image as {
+            width: number;
+            height: number;
+          };
           const aspect = image.width / image.height || 1;
 
           // One sprite, or two when the organ is mirrored: the second is
@@ -2126,12 +2425,16 @@ function PosableModel({
             // the picture: strips of it are shifted sideways while the glitch
             // runs, and (in black & white mode) its color is replaced with
             // its brightness.
-            const blackAndWhite = cfg.blackAndWhite ?? ORGAN_IMAGE_BLACK_AND_WHITE;
+            const blackAndWhite =
+              cfg.blackAndWhite ?? ORGAN_IMAGE_BLACK_AND_WHITE;
             // Recolor: the hue (0..1) every pixel is moved to, if any.
-            const recolor = cfg.color !== undefined ? cfg.color : ORGAN_IMAGE_COLOR;
+            const recolor =
+              cfg.color !== undefined ? cfg.color : ORGAN_IMAGE_COLOR;
             // Fill mode: the one flat color (linear RGB) every pixel gets.
             const fill =
-              recolor && !blackAndWhite && ORGAN_IMAGE_COLOR_FILL_MODE ? new Color(recolor) : null;
+              recolor && !blackAndWhite && ORGAN_IMAGE_COLOR_FILL_MODE
+                ? new Color(recolor)
+                : null;
             const recolorHue =
               recolor && !blackAndWhite && !fill
                 ? new Color(recolor).getHSL({ h: 0, s: 0, l: 0 }).h
@@ -2181,7 +2484,7 @@ function PosableModel({
                     vec3 pure = clamp( abs( fract( ${recolorHue.toFixed(5)} + vec3( 0.0, 2.0 / 3.0, 1.0 / 3.0 ) ) * 6.0 - 3.0 ) - 1.0, 0.0, 1.0 );
                     diffuseColor.rgb = brightness * mix( vec3( 1.0 ), pure, richness );
                   }`
-                  }`
+                  }`,
                 );
             };
             // Its own shader program, not shared with any other sprite.
@@ -2221,7 +2524,7 @@ function PosableModel({
         undefined,
         () => {
           /* image missing -> leave this region blank, no error */
-        }
+        },
       );
     }
 
@@ -2246,7 +2549,7 @@ function PosableModel({
       // eslint-disable-next-line no-console
       console.warn(
         `PosableModel: no action named "${targetName}" found in ${modelPath}. ` +
-          `Available actions: ${names.length ? names.join(", ") : "(none)"}`
+          `Available actions: ${names.length ? names.join(", ") : "(none)"}`,
       );
     }
     activeActionName.current = targetName;
@@ -2269,7 +2572,8 @@ function PosableModel({
     // faded TO, so the mode just stays put.
     const modeSoFar =
       dotUniforms.uImageModeFrom.value +
-      (dotUniforms.uImageModeTo.value - dotUniforms.uImageModeFrom.value) * blendSoFar;
+      (dotUniforms.uImageModeTo.value - dotUniforms.uImageModeFrom.value) *
+        blendSoFar;
     dotUniforms.uImageModeFrom.value = modeSoFar;
     dotUniforms.uImageModeTo.value = !activeRegion
       ? modeSoFar
@@ -2313,7 +2617,7 @@ function PosableModel({
         warnedMissingRegion = true;
         // eslint-disable-next-line no-console
         console.warn(
-          `PosableModel: no material slot named "${dotRegion}" found in ${modelPath}.`
+          `PosableModel: no material slot named "${dotRegion}" found in ${modelPath}.`,
         );
       }
 
@@ -2326,7 +2630,15 @@ function PosableModel({
     });
 
     dotUniforms.uBlend.value = 0;
-  }, [view, scene, modelPath, dotUniforms, highlightRegionNames, hideOrgans, imageRegions]);
+  }, [
+    view,
+    scene,
+    modelPath,
+    dotUniforms,
+    highlightRegionNames,
+    hideOrgans,
+    imageRegions,
+  ]);
 
   useFrame((_state, delta) => {
     const activeName = activeActionName.current;
@@ -2383,7 +2695,8 @@ function PosableModel({
 
     // ...and for the dots fading in once they've been placed.
     const rk = 1 - Math.exp(-delta * DOT_REVEAL_SPEED);
-    dotUniforms.uReveal.value += (revealTarget.current - dotUniforms.uReveal.value) * rk;
+    dotUniforms.uReveal.value +=
+      (revealTarget.current - dotUniforms.uReveal.value) * rk;
   });
 
   // Renders the frame. Priority 1 takes over R3F's own render call, and
@@ -2464,7 +2777,8 @@ function PosableModel({
     }
 
     const renderShadow = poseChanged || !passState.hasShadow;
-    const renderBodyDepth = poseChanged || viewChanged || resized || !passState.hasBodyDepth;
+    const renderBodyDepth =
+      poseChanged || viewChanged || resized || !passState.hasBodyDepth;
     if (renderShadow || renderBodyDepth) {
       const clouds = dotCloudsRef.current;
       for (const dots of clouds) dots.visible = false;
@@ -2499,7 +2813,8 @@ function PosableModel({
     const responsiveScale = ORGAN_IMAGE_RESPONSIVE_SCALE[screenSize];
     // Canvas height in meters, per meter of distance from the camera.
     const viewHeightPerDistance =
-      (2 * Math.tan((perspective.fov * Math.PI) / 360)) / (perspective.zoom || 1);
+      (2 * Math.tan((perspective.fov * Math.PI) / 360)) /
+      (perspective.zoom || 1);
     if (passState.imageRegion !== activeRegionRef.current) {
       passState.imageRegion = activeRegionRef.current;
       passState.imageRegionAge = 0;
@@ -2509,32 +2824,51 @@ function PosableModel({
     const imageReady = passState.imageRegionAge >= ORGAN_IMAGE_SHOW_DELAY;
     for (const overlay of overlaysRef.current) {
       const target =
-        !hideOrgans && imageReady && overlay.region === activeRegionRef.current ? 1 : 0;
+        !hideOrgans && imageReady && overlay.region === activeRegionRef.current
+          ? 1
+          : 0;
       overlay.fade += (target - overlay.fade) * ok;
       // The glitch starts over each time this image starts to show, and
       // eases out (strong at first, settling at the end).
       if (target === 1 && !overlay.showing) overlay.glitchAge = 0;
       overlay.showing = target === 1;
       overlay.glitchAge += delta;
-      const settle = Math.max(0, 1 - overlay.glitchAge / ORGAN_IMAGE_GLITCH_DURATION);
-      overlay.glitch.value = ORGAN_IMAGE_GLITCH && target === 1 ? settle * settle : 0;
-      overlay.glitchSeed.value = Math.floor(overlay.glitchAge * ORGAN_IMAGE_GLITCH_RATE);
+      const settle = Math.max(
+        0,
+        1 - overlay.glitchAge / ORGAN_IMAGE_GLITCH_DURATION,
+      );
+      overlay.glitch.value =
+        ORGAN_IMAGE_GLITCH && target === 1 ? settle * settle : 0;
+      overlay.glitchSeed.value = Math.floor(
+        overlay.glitchAge * ORGAN_IMAGE_GLITCH_RATE,
+      );
       const show = overlay.fade > 0.003;
       overlay.sprite.visible = show;
       if (!show) continue;
 
       let fixedPosition = false;
       // This screen size's values, where the organ lists any.
-      const placement = { ...overlay.cfg, ...overlay.cfg.responsive?.[screenSize] };
+      const placement = {
+        ...overlay.cfg,
+        ...overlay.cfg.responsive?.[screenSize],
+      };
 
       overlay.material.opacity = Math.min(
         1,
-        Math.max(0, overlay.fade * (placement.opacity ?? 1) * ORGAN_IMAGE_OPACITY)
+        Math.max(
+          0,
+          overlay.fade * (placement.opacity ?? 1) * ORGAN_IMAGE_OPACITY,
+        ),
       );
-      const usePosition = overlay.cfg.pinTo === "position" && !!overlay.cfg.position;
+      const usePosition =
+        overlay.cfg.pinTo === "position" && !!overlay.cfg.position;
       if (
         usePosition ||
-        !computeRegionCenter(overlay.samples, overlay.cfg.center ?? "mean", _center)
+        !computeRegionCenter(
+          overlay.samples,
+          overlay.cfg.center ?? "mean",
+          _center,
+        )
       ) {
         // No slot on the model: the fixed position instead (the
         // modelOffset below already holds the nudge, so start from it bare).
@@ -2549,7 +2883,9 @@ function PosableModel({
       // unrotated in the world, so those are the world's axes too).
       // (A fixed position is the final spot: modelOffset is only for
       // correcting a slot's center.)
-      const [modelX, modelY, modelZ = 0] = fixedPosition ? [0, 0, 0] : placement.modelOffset ?? [0, 0];
+      const [modelX, modelY, modelZ = 0] = fixedPosition
+        ? [0, 0, 0]
+        : (placement.modelOffset ?? [0, 0]);
       _center.x += modelX;
       _center.y += modelY;
       _center.z += modelZ;
@@ -2557,7 +2893,8 @@ function PosableModel({
       // fit the canvas at the distance it is seen from.
       let scale = ORGAN_IMAGE_SCALE * responsiveScale * (placement.scale ?? 1);
       const width = placement.width * scale;
-      const height = (placement.height ?? placement.width / overlay.aspect) * scale;
+      const height =
+        (placement.height ?? placement.width / overlay.aspect) * scale;
       const distance = -_sample.copy(_center).sub(camera.position).dot(_back);
       let fit = 1;
       if (distance > 0) {
@@ -2566,7 +2903,7 @@ function PosableModel({
         fit = Math.min(
           1,
           (ORGAN_IMAGE_MAX_SCREEN_FRACTION * viewWidth) / width,
-          (ORGAN_IMAGE_MAX_SCREEN_FRACTION * viewHeight) / height
+          (ORGAN_IMAGE_MAX_SCREEN_FRACTION * viewHeight) / height,
         );
       }
       scale *= fit;
@@ -2661,7 +2998,11 @@ interface ModelSceneProps {
   scores: Record<ViewKey, number>;
 }
 
-export default function ModelScene({ view, onViewChange, scores }: ModelSceneProps) {
+export default function ModelScene({
+  view,
+  onViewChange,
+  scores,
+}: ModelSceneProps) {
   // Which model is shown (the Female / Male toggle).
   const [modelKey, setModelKey] = useState<ModelKey>(DEFAULT_MODEL);
   const model = MODELS[modelKey];
@@ -2694,12 +3035,23 @@ export default function ModelScene({ view, onViewChange, scores }: ModelScenePro
           args={[HEMI_SKY_COLOR, HEMI_GROUND_COLOR, HEMI_INTENSITY]}
         />
         {/* The key light lives in the dot shader (see KEY_LIGHT_POS). */}
-        <directionalLight position={FILL_LIGHT_POS} intensity={FILL_LIGHT_INTENSITY} />
-        <directionalLight position={RIM_LIGHT_POS} intensity={RIM_LIGHT_INTENSITY} />
+        <directionalLight
+          position={FILL_LIGHT_POS}
+          intensity={FILL_LIGHT_INTENSITY}
+        />
+        <directionalLight
+          position={RIM_LIGHT_POS}
+          intensity={RIM_LIGHT_INTENSITY}
+        />
 
         {/* Keyed by the model, so switching mounts the other one fresh
             (its own dots, poses, highlights and images) and cleans up the old. */}
-        <PosableModel key={model.path} model={model} view={view} hideOrgans={hideOrgans} />
+        <PosableModel
+          key={model.path}
+          model={model}
+          view={view}
+          hideOrgans={hideOrgans}
+        />
         <CameraRig view={view} />
 
         <ContactShadows
