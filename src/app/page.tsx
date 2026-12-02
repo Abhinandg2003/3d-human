@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import ModelScene, { type ViewKey } from "@/components/ModelScene";
+import { GLASS_CARD, GLASS_PILL, STATUS_PILL } from "@/components/glass";
 
 type StatusColor = "green" | "yellow" | "red";
 
@@ -382,11 +383,42 @@ const GRADE_RING_CONFIG: Record<string, { segments: number; color: StatusColor }
   F: { segments: 0, color: "red" },
 };
 
-const BADGE_STYLES: Record<StatusColor, { label: string; text: string; bg: string }> = {
-  green: { label: "Optimal", text: "text-[#24bd89]", bg: "bg-[#24bd89]/10" },
-  yellow: { label: "Normal", text: "text-yellow-600", bg: "bg-yellow-200/40" },
-  red: { label: "Needs Attention", text: "text-red-500", bg: "bg-red-200/40" },
+// What the badge next to the title says for each color.
+const BADGE_LABELS: Record<StatusColor, string> = {
+  green: "Optimal",
+  yellow: "Normal",
+  red: "Needs Attention",
 };
+
+// The soft blobs of light behind the glass cards. (The glass itself --
+// cards and pills -- is set up in components/glass.ts.) For each one:
+//   place -- where it sits in the panel and how big it is (Tailwind
+//            classes; the lg: ones are for desktop).
+//   color -- its color: red, green, blue, then its strength (0 =
+//            invisible, higher = stronger). Light pastel tones, kept
+//            faint so the panel stays calm.
+// They stay clear of the side that touches the model (the left side on
+// desktop, the top on phones), so no edge shows where the two meet.
+const BACKGROUND_ORBS: { place: string; color: string }[] = [
+  {
+    // Soft blue, top right.
+    place:
+      "top-[2%] -right-[30%] h-[420px] w-[420px] lg:-top-[12%] lg:-right-[8%] lg:h-[740px] lg:w-[740px]",
+    color: "rgba(96, 150, 255, 0.15)",
+  },
+  {
+    // Soft mint, middle left.
+    place:
+      "top-[38%] left-[2%] h-[480px] w-[480px] lg:top-[30%] lg:left-[4%] lg:h-[620px] lg:w-[620px]",
+    color: "rgba(60, 205, 175, 0.15)",
+  },
+  {
+    // Soft lilac, bottom right.
+    place:
+      "-bottom-[6%] -right-[20%] h-[440px] w-[440px] lg:-bottom-[18%] lg:right-[4%] lg:h-[600px] lg:w-[600px]",
+    color: "rgba(150, 130, 250, 0.15)",
+  },
+];
 
 // Every body part's score, keyed the same way as healthDataByView, handed
 // down to ModelScene so its sidebar buttons can each draw their own grade
@@ -403,25 +435,10 @@ export default function Home() {
   const [view, setView] = useState<ViewKey>("reset");
   const healthData = healthDataByView[view];
 
-  const statusStyles = {
-    green: {
-      text: "text-[#24bd89]",
-      dot: "bg-[#24bd89]",
-    },
-    yellow: {
-      text: "text-yellow-600",
-      dot: "bg-yellow-500",
-    },
-    red: {
-      text: "text-red-600",
-      dot: "bg-red-500",
-    },
-  };
-
   const score = healthData.summary.score;
   const scoreColor = getScoreColor(score);
   const gradeLetter = getGradeLetter(score);
-  const badge = BADGE_STYLES[scoreColor];
+  const badge = STATUS_PILL[scoreColor];
 
   // The grade letter drives both how many segments are colored in and what
   // color they use -- not the independent scoreColor badge thresholds.
@@ -437,16 +454,34 @@ export default function Home() {
 
       </div>
       <ModelScene view={view} onViewChange={setView} scores={scoresByView} />
-      <div className="w-full py-8 px-4 sm:py-12 sm:px-8 lg:py-20 lg:px-20 flex-col flex items-start justify-center">
-        <div className="flex flex-col  justify-start mb-7 bg-white  px-4 py-2 rounded-lg w-full">
+      <div className="relative isolate w-full py-8 px-4 sm:py-12 sm:px-8 lg:py-20 lg:px-20 flex-col flex items-start justify-center">
+        {/* The soft light behind the cards (see BACKGROUND_ORBS). */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
+        >
+          {BACKGROUND_ORBS.map((orb) => (
+            <div
+              key={orb.place}
+              className={`absolute rounded-full ${orb.place}`}
+              style={{
+                // Strongest in the middle, fading to nothing at its rim.
+                background: `radial-gradient(closest-side, ${orb.color} 0%, color-mix(in srgb, ${orb.color} 55%, transparent) 40%, color-mix(in srgb, ${orb.color} 16%, transparent) 72%, transparent 100%)`,
+              }}
+            />
+          ))}
+        </div>
+
+        <div className={`flex flex-col  justify-start mb-7 px-4 py-3 rounded-2xl w-full ${GLASS_CARD}`}>
           <div className="flex w-full justify-between items-center py-1 mb-3">
           <h2 className="text-start text-xl sm:text-2xl text-black  font-medium">
             {healthData.summary.title}
           </h2>
 
-          <h2 className={`text-sm ${badge.text} ${badge.bg}   px-3 py-1  rounded-full `}>
-            ● <span className="">{badge.label}</span>
-          </h2>
+          <span className={` ${badge.pill}  py-1 text-sm font-medium`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
+            {BADGE_LABELS[scoreColor]}
+          </span>
           </div>
 
           <div className="flex justify-center  items-center mb-5">
@@ -497,21 +532,19 @@ export default function Home() {
 
         <div className=" w-full  mt-2 gap-3 justify-between">
           {healthData.metrics.map((metric) => {
-            const styles = statusStyles[metric.statusColor];
+            const styles = STATUS_PILL[metric.statusColor];
 
             return (
-              <div key={metric.title} className="grid grid-cols-2 mb-2 px-4 py-2 rounded-lg bg-[#fff]">
+              <div key={metric.title} className={`grid grid-cols-2 mb-2 px-4 py-2.5 rounded-xl ${GLASS_CARD}`}>
                 <div className="text-black font-medium">
                   <h3>{metric.title}</h3>
 
                   
                 </div>
 
-                <div className="flex flex-col">
-                  <span className= {`${styles.text}`}>
-                    <span
-                      className={`inline-block h-1.5 w-1.5 mr-1 mb-1/2 -translate-y-1/2 rounded-full ${styles.dot}`}
-                    />
+                <div className="flex flex-col items-start gap-1">
+                  <span className={`inline-flex w-fit items-center gap-1.5   ${styles.pill} px-2.5 py-0.5 text-sm`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${styles.dot}`} />
                     {metric.status}
                   </span>
                   <div className="flex items-end gap-2">

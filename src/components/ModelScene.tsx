@@ -63,6 +63,12 @@ import {
   saveDotBakeFile,
 } from "./dotBakeFile";
 import { interpolateToDots, type DotCloudArrays } from "./dotClouds";
+import {
+  GLASS_CONTROL,
+  GLASS_CONTROL_SELECTED,
+  ORGAN_BUTTON,
+  ORGAN_BUTTON_TINT,
+} from "./glass";
 
 export type ViewKey =
   | "reset"
@@ -3173,7 +3179,7 @@ export default function ModelScene({
 
       <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-[1000] flex flex-col items-end gap-2">
         {/* Female / Male model toggle. */}
-        <div className="flex items-center gap-1 rounded-full bg-white/50 p-1 shadow-md shadow-black/5 backdrop-blur-2xl">
+        <div className={`flex items-center gap-1 rounded-full p-1 ${GLASS_CONTROL}`}>
           {(Object.keys(MODELS) as ModelKey[]).map((key) => (
             <button
               key={key}
@@ -3181,8 +3187,8 @@ export default function ModelScene({
               aria-pressed={modelKey === key}
               className={`rounded-full px-3 py-1 text-sm font-medium transition-colors ${
                 modelKey === key
-                  ? "bg-white text-black shadow-sm shadow-black/5"
-                  : "text-black/50 hover:text-black"
+                  ? GLASS_CONTROL_SELECTED
+                  : "border border-transparent text-black/50 hover:text-black"
               }`}
             >
               {MODELS[key].label}
@@ -3196,12 +3202,12 @@ export default function ModelScene({
           role="switch"
           aria-checked={hideOrgans}
           onClick={() => setHideOrgans((hidden) => !hidden)}
-          className="flex items-center gap-2 rounded-full bg-white/50 py-1.5 pl-3 pr-1.5 text-sm font-medium text-black/70 shadow-md shadow-black/5 backdrop-blur-2xl transition-colors hover:text-black"
+          className={`flex items-center gap-2 rounded-full py-1.5 pl-3 pr-1.5 text-sm font-medium text-black/70 transition-colors hover:text-black ${GLASS_CONTROL}`}
         >
           Hide organs
           <span
-            className={`relative h-5 w-9 rounded-full transition-colors ${
-              hideOrgans ? "bg-[#24bd89]" : "bg-black/15"
+            className={`relative h-5 w-9 rounded-full inset-shadow-[0_1px_2px_rgba(15,23,42,0.12)] transition-colors ${
+              hideOrgans ? "bg-[#24bd89]/85" : "bg-black/10"
             }`}
           >
             <span
@@ -3224,20 +3230,28 @@ export default function ModelScene({
           centered as before, and only scrolls if the window is too short
           to show the whole list. The scrollbar itself is hidden. */}
       <div className="absolute left-1 sm:left-2 top-14 bottom-0 lg:top-14 lg:bottom-12 flex flex-col items-start justify-start lg:justify-center-safe gap-1 sm:gap-1.5 px-2 sm:px-4 pt-1 pb-[10vh] lg:py-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {(Object.keys(VIEWS) as ViewKey[]).map((key) => (
-          <button
-            key={key}
-            onClick={() => onViewChange(key)}
-            className={`flex shrink-0 items-center gap-1.5 sm:gap-2 rounded-full border pl-1 pr-3 py-1.5 text-sm sm:pl-1 sm:pr-3 sm:py-1 sm:text-sm font-medium transition-colors ${
-              view === key
-                ? "border-blue-400/0 bg-white/50 text-black shadow-md shadow-black/5 backdrop-blur-2xl hover:text-black"
-                : "border-slate-300/0 bg-white/0 text-black/50 hover:bg-slate-100/0 hover:text-black"
-            }`}
-          >
-            <ButtonGradeRing score={scores[key]} />
-            {VIEWS[key].label}
-          </button>
-        ))}
+        {(Object.keys(VIEWS) as ViewKey[]).map((key) => {
+          // Each button is bordered in its body part's grade color (the
+          // same color as the ring inside it). See glass.ts.
+          const tint =
+            ORGAN_BUTTON_TINT[
+              BUTTON_GRADE_RING_CONFIG[getGradeLetter(scores[key])].color
+            ];
+          const active = view === key;
+          return (
+            <button
+              key={key}
+              onClick={() => onViewChange(key)}
+              aria-pressed={active}
+              className={`flex shrink-0 items-center gap-1.5 sm:gap-2 rounded-full pl-1 pr-3 py-1.5 text-sm sm:pl-1 sm:pr-3 sm:py-1 sm:text-sm font-medium transition-colors ${ORGAN_BUTTON} ${
+                active ? tint.active : tint.idle
+              }`}
+            >
+              <ButtonGradeRing score={scores[key]} />
+              {VIEWS[key].label}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
