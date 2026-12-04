@@ -85,7 +85,13 @@ export type ViewKey =
   | "kidney"
   | "genitals"
   | "bones"
-  | "feet";
+  | "feet"
+  | "ent"
+  | "skin"
+  | "pns"
+  | "ans"
+  | "digestive"
+  | "immunity";
 // | "arms"
 // | "thighs"
 // | "calves";
@@ -109,6 +115,9 @@ const VIEWS: Record<
   },
   head2: { label: "Brain", camPos: [-0.75, 1.75, 0.85], target: [0, 1.4, 0] },
   eyes: { label: "Eyes", camPos: [0, 1.52, 0.6], target: [0, 1.5, 0] },
+  // Ear, nose and throat: seen from her left side like GI & Oral (the
+  // picture is drawn the same way round), from a little further back.
+  ent: { label: "ENT", camPos: [0.9, 1.47, 0.04], target: [0, 1.45, 0.03] },
   // Seen from her left side, so her face points to the left of the screen
   // -- the same way the GI & oral picture is drawn.
   oral: {
@@ -128,11 +137,33 @@ const VIEWS: Record<
   liver: { label: "Liver", camPos: [-0.45, 1.25, 0.6], target: [0, 1.18, 0] },
   pancreas: { label: "Pancreas", camPos: [0, 1.22, 0.8], target: [0, 1.14, 0] },
   kidney: { label: "Kidney", camPos: [0, 1.25, 0.85], target: [0, 1.1, 0] },
+  // The whole digestive tract, straight from the front.
+  digestive: {
+    label: "Digestive Tract",
+    camPos: [0, 1.15, 1.1],
+    target: [0, 1.08, 0],
+  },
   genitals: {
     label: "Reproductive",
     camPos: [-0, 1.05, 1.0],
     target: [0, 0.9, 0],
   },
+  // Neck to hips, straight from the front.
+  immunity: {
+    label: "Immunity",
+    camPos: [0, 1.2, 1.5],
+    target: [0, 1.14, 0],
+  },
+  // The whole body, straight from the front. (The two nervous systems
+  // share a picture, so they are kept apart in the menu, like Brain and
+  // Mental Health.)
+  pns: {
+    label: "Peripheral Nerves",
+    camPos: [0, 0.76, 2.9],
+    target: [0, 0.76, 0],
+  },
+  // The whole body from the front, with skin-colored dots (no picture).
+  skin: { label: "Skin", camPos: [0, 0.78, 2.75], target: [0, 0.78, 0] },
   // Same region, image and pose as Brain, with its own button and data.
   // The camera sits a little further round to the front and lower than
   // Brain's, so choosing it visibly moves the view.
@@ -140,6 +171,12 @@ const VIEWS: Record<
     label: "Mental Health",
     camPos: [-0.8, 1.7, 0.9],
     target: [0, 1.4, 0],
+  },
+  // Same picture as Peripheral Nerves, from further away.
+  ans: {
+    label: "Autonomic Nerves",
+    camPos: [0, 0.76, 3.5],
+    target: [0, 0.76, 0],
   },
   // The calves, seen from the front.
   feet: { label: "Feet", camPos: [-0, 0.5, -1.25], target: [0, 0.35, 0] },
@@ -170,6 +207,12 @@ const FEMALE_POSE_ACTION_NAMES: Record<ViewKey, string | null> = {
   genitals: "default",
   bones: "default",
   feet: "default",
+  ent: "default",
+  skin: "default",
+  pns: "default",
+  ans: "default",
+  digestive: "default",
+  immunity: "default",
   // arms: "arm",
 };
 
@@ -190,6 +233,12 @@ const MALE_POSE_ACTION_NAMES: Record<ViewKey, string | null> = {
   genitals: "default",
   bones: "default",
   feet: "default",
+  ent: "head",
+  skin: "default",
+  pns: "default",
+  ans: "default",
+  digestive: "default",
+  immunity: "default",
   // arms: "arm",
 };
 
@@ -232,6 +281,14 @@ const FEMALE_HIGHLIGHT_REGION_NAMES: Record<ViewKey, string | null> = {
   genitals: "femalegenitals",
   bones: "femalethighs",
   feet: "femalecalves",
+  // These have no material slot on the model: each is an AREA of the
+  // body instead (see FEMALE_DOT_AREAS), with its picture at a fixed spot.
+  ent: "ent",
+  skin: "area-skin",
+  pns: "area-nerves",
+  ans: "area-nerves",
+  digestive: "area-digestive",
+  immunity: "area-immunity",
   // arms: "femalearms",
   // calves: "femalecalves",
 };
@@ -255,6 +312,13 @@ const MALE_HIGHLIGHT_REGION_NAMES: Record<ViewKey, string | null> = {
   genitals: "genitals",
   bones: "thighs",
   feet: "calves",
+  // Areas, not material slots -- see MALE_DOT_AREAS.
+  ent: "ent",
+  skin: "area-skin",
+  pns: "area-nerves",
+  ans: "area-nerves",
+  digestive: "area-digestive",
+  immunity: "area-immunity",
   // arms: "hands5",
   // calves: "calves",
 };
@@ -272,6 +336,81 @@ const DOT_COLOR = "#dcdcdc";
 // "Hide organs" is on, or that region has no image. The dots fade from
 // DOT_COLOR to this instead of fading out.
 const HIGHLIGHT_COLOR = "#8df0b0";
+// The dot color of the Skin view (it has no picture: the whole body's
+// dots turn this color instead).
+const SKIN_DOT_COLOR = "#ffdfc9";
+// Views whose dots turn a color of their own instead of HIGHLIGHT_COLOR.
+const VIEW_HIGHLIGHT_COLORS: Partial<Record<ViewKey, string>> = {
+  skin: SKIN_DOT_COLOR,
+};
+
+// ---------------------------------------------------------------------
+// Dot areas. A body part with no material slot painted on the model
+// (ENT, skin, the nervous systems, the digestive tract, immunity) still
+// needs to say WHICH dots change when it is chosen -- fade out under its
+// picture, or turn skin-colored. It does that with an area: a box around
+// part of the body. One table per model.
+//
+// All in meters, measured on the model standing in its rest pose (the
+// arms held out to the sides, away from the body -- so a box around the
+// torso does not catch the arms):
+//   x: [from, to] - left / right. + = her left side (right of the screen
+//                   from the front). Left out = the full width.
+//   y: [from, to] - height above the floor. Left out = head to toe.
+//   z: [from, to] - back / front. + = forward. Left out = the full depth.
+//   soft          - how wide the soft edge of the box is. 0.04 = the
+//                   effect fades away over 4cm.
+//   strength      - how strongly the dots inside change. 1 = the normal
+//                   change (default), 0.5 = half way. Under a picture it
+//                   can go past 1: the normal fade still leaves the dots
+//                   faintly visible, and from there up to 2 they fade
+//                   the rest of the way -- 2 = the dots are gone.
+// An entry with nothing but a strength is the whole body.
+// ---------------------------------------------------------------------
+interface DotArea {
+  x?: [number, number];
+  y?: [number, number];
+  z?: [number, number];
+  soft?: number;
+  strength?: number;
+}
+const FEMALE_DOT_AREAS: Record<string, DotArea> = {
+  // Skin: every dot on the body.
+  "area-skin": {},
+  // The nervous systems run through the whole body: every dot is hidden
+  // completely, so only the nerves show.
+  "area-nerves": { strength: 1 },
+  // Ear, nose and throat: the head below the forehead, and the neck.
+  "ent": { y: [1.36, 1.54], soft: 0.05 },
+  // Digestive tract: the belly, from under the chest to the hips.
+  "area-digestive": { x: [-0.17, 0.17], y: [0.9, 1.2], soft: 0.05 },
+  // Immunity: the trunk, neck to hips.
+  "area-immunity": { x: [-0.1, 0.1], y: [0.9, 1.35], soft: 0.05 },
+};
+const MALE_DOT_AREAS: Record<string, DotArea> = {
+  "area-skin": {},
+  "area-nerves": { strength: 1 },
+  "ent": {x: [-0.07, 0.05], y: [1.4, 1.56], soft: 0.05 },
+  "area-digestive": { x: [-0.1, 0.1], y: [0.86, 1.2], soft: 0.05 },
+  "area-immunity": { x: [-0.1, 0.1], y: [0.88, 1.3], soft: 0.05 },
+};
+
+/** 0..1: how far inside the area a point (in meters) is. */
+function dotAreaWeight(area: DotArea, x: number, y: number, z: number) {
+  const soft = Math.max(area.soft ?? 0, 1e-6);
+  let weight = area.strength ?? 1;
+  const point = [x, y, z];
+  const ranges = [area.x, area.y, area.z];
+  for (let axis = 0; axis < 3; axis++) {
+    const range = ranges[axis];
+    if (!range) continue;
+    // 1 inside the range, easing to 0 over `soft` outside either end.
+    const outside = Math.max(range[0] - point[axis], point[axis] - range[1], 0);
+    const t = Math.min(1, outside / soft);
+    weight *= 1 - t * t * (3 - 2 * t);
+  }
+  return weight;
+}
 
 // Distance between neighboring dots (rows and columns), in the GLB's own
 // unscaled units -- the female model is ~4.43 units tall, so 0.01 is
@@ -340,7 +479,8 @@ const MALE_HIGHLIGHT_BLEND_RADIUS_OVERRIDES: Record<string, number> = {
   calves: 0.2,
   eyes: 0.07,
   oral: 0.07,
-  pancreas: 0.1
+  pancreas: 0.1,
+  ent: 0.05
 };
 
 // ---------------------------------------------------------------------
@@ -560,6 +700,43 @@ const FEMALE_ORGAN_IMAGES: Record<string, OrganImage> = {
     modelOffset: [0.085, 0],
     position: [0.075, 0.33, 0.05],
   },
+  // --- Pictures with no material slot on the model: each sits at its
+  // fixed `position` (x, height above the floor, z), and the dots under
+  // it are faded by its area in FEMALE_DOT_AREAS. ---
+  // Ear, nose and throat: a side view of the head, seen from her left.
+  "ent": {
+    src: "/images/organs/ENT.webp",
+    width: 0.257,
+    height: 0.293,
+    opacity: 0.4,
+    scale: 0.91,
+    position: [-0.09, 1.449, 0.026],
+  },
+  // Peripheral and autonomic nervous systems: the whole body, head to toe.
+  "area-nerves": {
+    src: "/images/organs/p_nervous_system_female.webp",
+    width: 1.11,
+    height: 2.41,
+    opacity: 0.6,
+    scale: 1,
+    position: [0, 0.81, 0.05],
+  },
+  // Digestive tract: from the lower chest down to the hips.
+  "area-digestive": {
+    src: "/images/organs/digestive.webp",
+    width: 0.42,
+    opacity: 0.35,
+    scale: 0.8,
+    position: [0, 1.035, 0.08],
+  },
+  // Immunity: neck to hips.
+  "area-immunity": {
+    src: "/images/organs/immunity.webp",
+    width: 0.59,
+    opacity: 0.4,
+    scale: 0.65,
+    position: [0, 1.13, 0.08],
+  },
 };
 // Same images and settings as the female model, keyed by the man's own
 // material slot names. Tune them separately from hers here.
@@ -662,6 +839,38 @@ const MALE_ORGAN_IMAGES: Record<string, OrganImage> = {
     modelOffset: [0.11, -0.035],
     position: [0.08, 0.3, 0.05],
   },
+  // --- Pictures with no material slot on the model -- see the note in
+  // the female table. ---
+  "ent": {
+    src: "/images/organs/ENT.webp",
+    width: 0.279,
+    height: 0.293,
+    opacity: 0.4,
+    scale: 0.95,
+    position: [0, 1.48, 0.056],
+  },
+  "area-nerves": {
+    src: "/images/organs/p_nervous_system_male.webp",
+    width: 1.22,
+    height: 2.49,
+    opacity: 0.6,
+    scale: 1,
+    position: [0, 0.83, 0.05],
+  },
+  "area-digestive": {
+    src: "/images/organs/digestive.webp",
+    width: 0.495,
+    opacity: 0.35,
+    scale: 0.75,
+    position: [0, 1.03, 0.1],
+  },
+  "area-immunity": {
+    src: "/images/organs/immunity.webp",
+    width: 0.657,
+    opacity: 0.4,
+    scale: 0.7,
+    position: [0, 1.1, 0.1],
+  },
 };
 
 // --- Image tuning knobs (apply to EVERY organ image, on top of each
@@ -759,6 +968,7 @@ interface ModelConfig {
   highlightRegionNames: Record<ViewKey, string | null>;
   highlightBlendRadiusOverrides: Record<string, number>;
   organImages: Record<string, OrganImage>;
+  dotAreas: Record<string, DotArea>;
   // GLB units -> meters on screen (see MAN_MESH_SCALE).
   scale: number;
 }
@@ -771,6 +981,7 @@ const MODELS: Record<ModelKey, ModelConfig> = {
     highlightRegionNames: FEMALE_HIGHLIGHT_REGION_NAMES,
     highlightBlendRadiusOverrides: FEMALE_HIGHLIGHT_BLEND_RADIUS_OVERRIDES,
     organImages: FEMALE_ORGAN_IMAGES,
+    dotAreas: FEMALE_DOT_AREAS,
   },
   male: {
     label: "Male",
@@ -781,6 +992,7 @@ const MODELS: Record<ModelKey, ModelConfig> = {
     highlightRegionNames: MALE_HIGHLIGHT_REGION_NAMES,
     highlightBlendRadiusOverrides: MALE_HIGHLIGHT_BLEND_RADIUS_OVERRIDES,
     organImages: MALE_ORGAN_IMAGES,
+    dotAreas: MALE_DOT_AREAS,
   },
 };
 // Which model shows first.
@@ -1331,10 +1543,12 @@ function prepareDots(scene: Group, model: ModelConfig): PreparedDots {
     return { dots: dotsTask.result, occlusion: occlusionTask.result };
   })();
 
+  // (Areas are not material slots: their dots are worked out further
+  // down, from where each vertex is.)
   const regions = Array.from(
     new Set(
       Object.values(model.highlightRegionNames).filter(
-        (name): name is string => !!name,
+        (name): name is string => !!name && !model.dotAreas[name],
       ),
     ),
   ).map((name) => ({
@@ -1365,6 +1579,25 @@ function prepareDots(scene: Group, model: ModelConfig): PreparedDots {
         }).result;
     })
     .then((arrays) => {
+      // The dot areas: how far inside the area each vertex is (by its
+      // rest position, in meters), carried over to the dots.
+      for (const [name, area] of Object.entries(model.dotAreas)) {
+        arrays.forEach((cloud, meshIndex) => {
+          const start = surface.vertOffsets[meshIndex];
+          const count = meshes[meshIndex].geometry.attributes.position.count;
+          const weights = new Float32Array(count);
+          for (let i = 0; i < count; i++) {
+            const at = (start + i) * 3;
+            weights[i] = dotAreaWeight(
+              area,
+              surface.positions[at] * model.scale,
+              surface.positions[at + 1] * model.scale,
+              surface.positions[at + 2] * model.scale,
+            );
+          }
+          cloud.fields[name] = interpolateToDots(weights, cloud);
+        });
+      }
       mark("ready");
       return arrays.map((cloud, meshIndex) => ({
         ...cloud,
@@ -1407,7 +1640,8 @@ interface DotUniforms {
   uAODarkBelow: { value: number };
   uAOLightAbove: { value: number };
   uDotColor: { value: Color };
-  uHighlightColor: { value: Color };
+  uHighlightColorFrom: { value: Color };
+  uHighlightColorTo: { value: Color };
   uDotSpacing: { value: number };
   uDotMinRadius: { value: number };
   uDotMaxRadius: { value: number };
@@ -1446,7 +1680,11 @@ function createDotUniforms(): DotUniforms {
     uAODarkBelow: { value: AO_DARK_BELOW },
     uAOLightAbove: { value: AO_LIGHT_ABOVE },
     uDotColor: { value: new Color(DOT_COLOR) },
-    uHighlightColor: { value: new Color(HIGHLIGHT_COLOR) },
+    // The color the dots of a region turn when it has no picture: the
+    // region being left (From) and the one being shown (To) can each have
+    // their own (see VIEW_HIGHLIGHT_COLORS).
+    uHighlightColorFrom: { value: new Color(HIGHLIGHT_COLOR) },
+    uHighlightColorTo: { value: new Color(HIGHLIGHT_COLOR) },
     uDotSpacing: { value: DOT_SPACING },
     uDotMinRadius: { value: DOT_MIN_RADIUS },
     uDotMaxRadius: { value: DOT_MAX_RADIUS },
@@ -1527,7 +1765,8 @@ const DOT_VERTEX_SHADER = /* glsl */ `
   uniform float uAODarkBelow;
   uniform float uAOLightAbove;
   uniform vec3 uDotColor;
-  uniform vec3 uHighlightColor;
+  uniform vec3 uHighlightColorFrom;
+  uniform vec3 uHighlightColorTo;
   uniform float uDotSpacing;
   uniform float uReferenceToMeshScale;
   uniform float uDotMinRadius;
@@ -1660,7 +1899,11 @@ const DOT_VERTEX_SHADER = /* glsl */ `
     float highlight = clamp( highlightFrom + highlightTo, 0.0, 1.0 );
     // How much of that highlight is "fade out under the organ image" and
     // how much is "change color" (image hidden, or none for the region).
-    float fadeWeight = clamp( highlightFrom * uImageModeFrom + highlightTo * uImageModeTo, 0.0, 1.0 );
+    float fadeAmount = highlightFrom * uImageModeFrom + highlightTo * uImageModeTo;
+    float fadeWeight = clamp( fadeAmount, 0.0, 1.0 );
+    // Past 1 (only a dot area with a strength above 1 gets there): the
+    // rest of the way to invisible.
+    float fadeAway = clamp( fadeAmount - 1.0, 0.0, 1.0 );
     float colorWeight = clamp( highlight - fadeWeight, 0.0, 1.0 );
     // Scaled up where the grid's dots are spread out (slanted skin).
     float radius = mix( uDotMinRadius, uDotMaxRadius, shade ) * aSpread;
@@ -1670,6 +1913,7 @@ const DOT_VERTEX_SHADER = /* glsl */ `
     // colored, below) or fade out under the organ image.
     opacity = clamp( mix( opacity, max( opacity, uDotColorHighlightOpacity ), colorWeight ), 0.0, 1.0 );
     opacity *= mix( 1.0, uDotHighlightOpacity, fadeWeight );
+    opacity *= 1.0 - fadeAway;
 
     // Dots on skin facing away from the camera are on the far side of
     // the body -- hide them (softly, so nothing pops at the silhouette).
@@ -1714,7 +1958,12 @@ const DOT_VERTEX_SHADER = /* glsl */ `
     vRadiusPx = drawPx;
     vQuadPx = quadPx;
     vAlpha = alpha;
-    vColor = mix( uDotColor, uHighlightColor, colorWeight );
+    // The color: the outgoing region's and the incoming one's, each by
+    // how much of the color change is theirs.
+    float colorFrom = highlightFrom * ( 1.0 - uImageModeFrom );
+    float colorTo = highlightTo * ( 1.0 - uImageModeTo );
+    vec3 highlightColor = mix( uHighlightColorFrom, uHighlightColorTo, colorTo / max( colorFrom + colorTo, 1e-5 ) );
+    vColor = mix( uDotColor, highlightColor, colorWeight );
   }
 `;
 
@@ -2610,6 +2859,15 @@ function PosableModel({
       : !hideOrgans && imageRegions.has(activeRegion)
         ? 1
         : 0;
+    // And for the color the dots turn: what was being shown is now what
+    // is being left.
+    if (blendSoFar >= 0.5)
+      dotUniforms.uHighlightColorFrom.value.copy(
+        dotUniforms.uHighlightColorTo.value,
+      );
+    dotUniforms.uHighlightColorTo.value.set(
+      VIEW_HIGHLIGHT_COLORS[view] ?? HIGHLIGHT_COLOR,
+    );
 
     // The region whose dots change. Normally the active one; with the
     // images hidden, a region listed in HIDE_ORGANS_DOT_REGION colors the
@@ -3114,7 +3372,7 @@ export default function ModelScene({
 
   return (
     <div
-      className="relative w-full h-[60vh] sm:h-[60vh] lg:h-dvh lg:w-[70vw]"
+      className="relative w-full h-[60vh] sm:h-[60vh] lg:h-dvh xl:w-[70vw]"
       style={{ background: PAGE_BACKGROUND }}
     >
       <Canvas
@@ -3197,7 +3455,7 @@ export default function ModelScene({
         </div>
 
         {/* "Hide organs" switch. */}
-        <button
+        {/* <button
           type="button"
           role="switch"
           aria-checked={hideOrgans}
@@ -3216,7 +3474,7 @@ export default function ModelScene({
               }`}
             />
           </span>
-        </button>
+        </button> */}
       </div>
 
       <div className="absolute bottom-0 left-0 w-full h-[10vh] z-[999] pointer-events-none">

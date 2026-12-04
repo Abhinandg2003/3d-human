@@ -314,6 +314,102 @@ const healthDataByView: Record<ViewKey, HealthPanelData> = {
       { title: "Recovery Balance", value: "68", unit: "/100", status: "Normal", statusColor: "yellow" },
     ],
   },
+  ent: {
+    summary: {
+      title: "Ear, Nose & Throat",
+      description:
+        "Hearing, nasal airflow and throat health are in good shape. Mild seasonal congestion shows up in the nasal readings and is worth keeping an eye on.",
+      score: 82,
+    },
+    metrics: [
+      { title: "Hearing Threshold", value: "15", unit: "dB HL", status: "Optimal", statusColor: "green" },
+      { title: "Speech Recognition", value: "96", unit: "%", status: "Optimal", statusColor: "green" },
+      { title: "Nasal Airflow", value: "72", unit: "%", status: "Normal", statusColor: "yellow" },
+      { title: "Sinus Inflammation", value: "Low", unit: "", status: "Optimal", statusColor: "green" },
+      { title: "Tympanic Pressure", value: "-20", unit: "daPa", status: "Optimal", statusColor: "green" },
+      { title: "Throat Irritation", value: "Mild", unit: "", status: "Normal", statusColor: "yellow" },
+    ],
+  },
+  skin: {
+    summary: {
+      title: "Skin Health",
+      description:
+        "Skin hydration, elasticity and barrier function are within healthy ranges. UV exposure has been a little high lately, so sun protection is worth prioritising.",
+      score: 78,
+    },
+    metrics: [
+      { title: "Hydration", value: "58", unit: "%", status: "Optimal", statusColor: "green" },
+      { title: "Elasticity", value: "81", unit: "/100", status: "Optimal", statusColor: "green" },
+      { title: "Barrier Function", value: "12", unit: "g/m²/h", status: "Optimal", statusColor: "green" },
+      { title: "UV Exposure", value: "6.2", unit: "index avg", status: "Normal", statusColor: "yellow" },
+      { title: "Sebum Level", value: "Balanced", unit: "", status: "Optimal", statusColor: "green" },
+      { title: "Pigmentation Evenness", value: "74", unit: "/100", status: "Normal", statusColor: "yellow" },
+    ],
+  },
+  pns: {
+    summary: {
+      title: "Peripheral Nervous System",
+      description:
+        "Nerve signalling to the limbs is healthy, with good reflexes and sensation. Vitamin B12 is on the lower side of normal and worth re-checking.",
+      score: 84,
+    },
+    metrics: [
+      { title: "Nerve Conduction", value: "54", unit: "m/s", status: "Optimal", statusColor: "green" },
+      { title: "Reflex Response", value: "Normal", unit: "", status: "Optimal", statusColor: "green" },
+      { title: "Vibration Sense", value: "7", unit: "/8", status: "Optimal", statusColor: "green" },
+      { title: "Grip Strength", value: "34", unit: "kg", status: "Optimal", statusColor: "green" },
+      { title: "Vitamin B12", value: "310", unit: "pg/mL", status: "Normal", statusColor: "yellow" },
+      { title: "Touch Sensitivity", value: "96", unit: "%", status: "Optimal", statusColor: "green" },
+    ],
+  },
+  ans: {
+    summary: {
+      title: "Autonomic Nervous System",
+      description:
+        "The balance between your rest and stress responses is healthy overall. Recovery after exertion is a little slow, which often tracks with sleep and stress load.",
+      score: 77,
+    },
+    metrics: [
+      { title: "Heart Rate Variability", value: "58", unit: "ms", status: "Normal", statusColor: "yellow" },
+      { title: "Resting Heart Rate", value: "62", unit: "bpm", status: "Optimal", statusColor: "green" },
+      { title: "Heart Rate Recovery", value: "19", unit: "bpm / min", status: "Normal", statusColor: "yellow" },
+      { title: "Standing BP Change", value: "-6", unit: "mmHg", status: "Optimal", statusColor: "green" },
+      { title: "Respiratory Rate", value: "14", unit: "breaths/min", status: "Optimal", statusColor: "green" },
+      { title: "Stress Balance", value: "71", unit: "/100", status: "Optimal", statusColor: "green" },
+    ],
+  },
+  digestive: {
+    summary: {
+      title: "Digestive Tract",
+      description:
+        "Digestion and nutrient absorption are working well. Gut bacteria diversity is slightly under target, which more fibre and fermented foods usually improve.",
+      score: 81,
+    },
+    metrics: [
+      { title: "Gut Microbiome Diversity", value: "3.4", unit: "Shannon", status: "Normal", statusColor: "yellow" },
+      { title: "Transit Time", value: "28", unit: "hours", status: "Optimal", statusColor: "green" },
+      { title: "Calprotectin", value: "32", unit: "µg/g", status: "Optimal", statusColor: "green" },
+      { title: "Daily Fibre", value: "22", unit: "g", status: "Normal", statusColor: "yellow" },
+      { title: "Stomach Acid", value: "1.8", unit: "pH", status: "Optimal", statusColor: "green" },
+      { title: "Nutrient Absorption", value: "92", unit: "%", status: "Optimal", statusColor: "green" },
+    ],
+  },
+  immunity: {
+    summary: {
+      title: "Immune System",
+      description:
+        "Your immune markers are strong, with healthy white cell counts and low inflammation. Vitamin D is slightly below the ideal range.",
+      score: 86,
+    },
+    metrics: [
+      { title: "White Cell Count", value: "6.1", unit: "K/uL", status: "Optimal", statusColor: "green" },
+      { title: "Lymphocytes", value: "2.1", unit: "K/uL", status: "Optimal", statusColor: "green" },
+      { title: "C-Reactive Protein", value: "0.6", unit: "mg/L", status: "Optimal", statusColor: "green" },
+      { title: "Immunoglobulin G", value: "1150", unit: "mg/dL", status: "Optimal", statusColor: "green" },
+      { title: "Vitamin D", value: "28", unit: "ng/mL", status: "Normal", statusColor: "yellow" },
+      { title: "Neutrophil / Lymphocyte", value: "1.7", unit: "ratio", status: "Optimal", statusColor: "green" },
+    ],
+  },
   feet: {
     summary: {
       title: "Feet Health",
@@ -447,7 +543,7 @@ export default function Home() {
   const gradeHex = SCORE_HEX[gradeConfig.color];
 
   return (
-    <main className="relative flex flex-col lg:flex-row bg-[#f9f9f9]">
+    <main className="relative flex flex-col xl:flex-row bg-[#f9f9f9]">
  
       <div className="h-10 w-fit   absolute z-999 top-0 left-0 mx-5 mt-5">
         <h1 className=" font-semibold text-xl md:text-2xl sm:text-3xl text-black ">Patient One</h1>
